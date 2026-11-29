@@ -30,7 +30,7 @@ export function renderText(r: VerifyReport): string {
   out.push("", `  ${testsLine(r)}`, `  ${checksLine(r)}`, `  change: ${plural(r.change.files.length, "file")} ${r.change.mode === "patch" ? "in the diff" : `compared with ${r.change.base}`}`);
   out.push(`  sandbox: ${r.sandbox}`);
   for (const w of r.warnings) out.push(`  note: ${w}`);
-  out.push(`  ${r.usage.seconds}s, ${plural(r.usage.modelCalls, "model call")}${tokensText(r)}; proof ${r.proof.slice(0, 19)}...  (--json for the full report)`);
+  out.push(`  ${r.usage.seconds}s, ${plural(r.usage.modelCalls, "model call")}${tokensText(r)}; proof ${r.proof.slice(0, 19)}...  (--format json for the full report)`);
   return out.join("\n");
 }
 

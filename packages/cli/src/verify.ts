@@ -5,11 +5,47 @@ import { execFileSync } from "node:child_process";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { isJunkPath, testSandboxAvailable, testSandboxProfile, inTestSandbox, runEnv, checkCommand, frameworkCheckCommand, checksOnlyRunner, copyProject, parseTestOutcomes, runCommand, detectTestRunner, draftAcceptance, judgeFailingChecks, readTestOutput, runAcceptance, runTests, type ModelClient, type TestRunner } from "apex-verify-engine";
+import { isJunkPath, testSandboxAvailable, testSandboxProfile, inTestSandbox, runEnv, checkCommand, frameworkCheckCommand, checksOnlyRunner, copyProject, parseTestOutcomes, runCommand, detectTestRunner, draftAcceptance, judgeFailingChecks, readTestOutput, runAcceptance, runTests, missingTool, type ModelClient, type TestRunner } from "apex-verify-engine";
 import { assertSafeDiff } from "./safe-diff.js";
 import { looksSecret, redactingClient } from "./redact.js";
 import { readRegularFile, stateDir, writePrivateFile } from "./state.js";
 import { detectCheats, isTestFile, type Cheat, type FileChange } from "./cheats.js";
+
+/**
+ * In a monorepo (pnpm/npm/yarn workspaces, lerna, turbo, nx), the workspace package all of the change belongs to (docs and changesets aside), relative to the root; null for a single-package project or a change at the root.
+ */
+export async function changedPackage(root: string, paths: string[]): Promise<string | null> {
+  const has = (f: string) => existsSync(path.join(root, f));
+  let ws = has("pnpm-workspace.yaml") || has("lerna.json") || has("turbo.json") || has("nx.json");
+  try { if (!ws) ws = !!JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")).workspaces; } catch { /* none */ }
+  if (!ws) return null;
+  const count = new Map<string, number>();
+  for (const p of paths) {
+    if (!/\.(?:[cm]?[jt]sx?|py)$/.test(p)) continue;
+    let d = path.posix.dirname(p);
+    while (d && d !== "." && !existsSync(path.join(root, d, "package.json")) && !existsSync(path.join(root, d, "pyproject.toml"))) d = path.posix.dirname(d);
+    if (d && d !== ".") count.set(d, (count.get(d) ?? 0) + 1);
+  }
+  // Only when the whole change is inside that one package: a change that also edits the root, shared files or another
+  // package needs the whole tree (measured: checks narrowed to one package failed with ENOENT on root files).
+  const others = paths.filter((p) => !/\.(?:md|mdx|txt|rst)$/i.test(p) && !/(^|\/)(CHANGELOG|\.changeset\/)/i.test(p));
+  if (count.size !== 1) return null;
+  const only = [...count.keys()][0]!;
+  return others.every((p) => p.startsWith(only + "/")) ? only : null;
+}
+
+/** A JavaScript project with a real test script whose dependencies are not installed: say so, instead of "no test runner". */
+async function depsMissing(root: string): Promise<string | null> {
+  try {
+    const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
+    const script = String(pkg.scripts?.test ?? "");
+    const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length;
+    if (!script || /no test specified/i.test(script) || !deps) return null;
+    if (await fs.access(path.join(root, "node_modules")).then(() => true, () => false)) return null;
+    const pm = (await fs.access(path.join(root, "pnpm-lock.yaml")).then(() => "pnpm", () => null)) ?? (await fs.access(path.join(root, "yarn.lock")).then(() => "yarn", () => null)) ?? "npm";
+    return `the project's dependencies are not installed (no node_modules), so neither its tests nor checks can run: run \`${pm} install\` first`;
+  } catch { return null; }
+}
 
 /**
  * apex verify: given a change somebody (usually an AI agent) already made, decide whether it is really done.
@@ -336,6 +372,7 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
     const sandboxed = await testSandboxAvailable().catch(() => false);
     // APEX_REQUIRE_SANDBOX=1 (the GitHub Action sets it): never run the change's code, or checks a model wrote, without one.
     if (!sandboxed && process.env.APEX_REQUIRE_SANDBOX === "1") throw new Error("no test sandbox is available here and APEX_REQUIRE_SANDBOX=1 is set, so the change's code and the checks were not run (on Linux install bubblewrap and allow unprivileged user namespaces; see docs/SANDBOX.md)");
+    if (!sandboxed) warnings.push("no test sandbox here: the project's tests and the model-written checks ran with your user's full access (see docs/SANDBOX.md; APEX_REQUIRE_SANDBOX=1 refuses to run without one)");
     const realNodeModules = path.join(o.dir, "node_modules");
     const nmBefore = sandboxed ? null : await nodeModulesStamp(realNodeModules);
 
@@ -443,36 +480,46 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
     type Checker = { client: ModelClient; model: string; cacheSecret?: string };
     type ChecksRec = VerifyReport["checks"];
     // variant 1 is an independent second draft (experiment APEX_EXP_DRAFTS=2): other inputs than the first, its own cache entry.
+    // In a monorepo, the checks are written and run inside the one workspace package the change is about: its own
+    // test setup and dependencies, with the root node_modules linked in for hoisted ones.
+    const pkgRel = await changedPackage(c.next, c.changes.map((x) => x.path));
+    const croot = pkgRel ? { orig: path.join(c.orig, pkgRel), next: path.join(c.next, pkgRel), hoist: path.join(o.dir, "node_modules") } : { orig: c.orig, next: c.next, hoist: undefined };
+    if (pkgRel) say(`checks: written for the workspace package ${pkgRel}`);
+    const pkgRunner: TestRunner | null = pkgRel ? await detectTestRunner(croot.next).catch(() => null) : null;
     const checkWith = async (ck: Checker, T: ChecksRec, push: (r: Reason) => void, variant = 0): Promise<string> => {
       const fresh = (o.freshInputs === true) !== (variant === 1);
       let code = "";
-      const cr: TestRunner | null = runner ?? (await checksOnlyRunner(c.next).catch(() => null));
-      if (!cr) warnings.push("the project has no language Apex verify can write checks for (node:test and pytest are supported)");
+      const cr: TestRunner | null = pkgRel ? (pkgRunner ?? (await checksOnlyRunner(croot.next).catch(() => null))) : (runner ?? (await checksOnlyRunner(c.next).catch(() => null)));
+      if (!cr) warnings.push((await depsMissing(c.next)) ?? "the project has no language Apex verify can write checks for (node:test and pytest are supported)");
       else {
         say(`checks: ${ck.model} writes them from the task (never from the agent's own tests)`);
         let draft: Awaited<ReturnType<typeof draftAcceptance>> = null;
         // The engine turns a failed model call into "no answer"; keep the checker's own error so the report can say why.
-        let checkerError = "";
+        let checkerError = "", draftWhy = "";
         const seen: ModelClient = { async *stream(req) { for await (const ev of ck.client.stream(req)) { if (ev.type === "error") checkerError = ev.message; yield ev; } } };
         const key = sha(JSON.stringify([o.task, ck.model, o.standardCases === true, fresh, ...(variant ? [variant] : []), [...(await readTree(c.orig)).entries()].map(([p, t]) => [p, sha(t)])]));
         if (o.cache !== false) { draft = await readDraft(key, cr.command, ck.cacheSecret); if (draft) say("checks: reused from an earlier run on the same task and code"); }
         for (let i = 0; i < (o.attempts ?? 2) && !draft; i++) {
-          draft = await draftAcceptance({ hidden: looksSecret, gateway: seen, model: ck.model, root: c.orig, task: o.task, testCommand: cr.command, timeoutSec: timeout, signal: o.signal, standardCases: o.standardCases === true, freshInputs: fresh }).catch(() => null);
+          draft = await draftAcceptance({ hidden: looksSecret, gateway: seen, model: ck.model, root: croot.orig, task: o.task, testCommand: cr.command, ...(croot.hoist ? { hoist: croot.hoist } : {}), timeoutSec: timeout, signal: o.signal, standardCases: o.standardCases === true, freshInputs: fresh, onFail: (w) => { draftWhy = w; } }).catch(() => null);
+          if (!draft && /not installed|not on PATH/.test(draftWhy)) break;
           report.usage.modelCalls += draft?.calls ?? 1;
           if (draft && o.cache !== false) await writeDraft(key, draft, ck.cacheSecret);
         }
-        if (!draft) warnings.push(checkerError ? `the checker failed: ${checkerError.split("\n")[0]!.slice(0, 240)}` : "no usable checks could be written for this task");
+        if (!draft) warnings.push(checkerError ? `the checker failed: ${checkerError.split("\n")[0]!.slice(0, 240)}` : `no usable checks could be written for this task${draftWhy ? `: ${draftWhy}` : ""}`);
         else {
           T.written = true;
           code = draft.code;
           T.failedOnOldCode = draft.original.failed > 0 || !!draft.original.loadError;
-          const spec = { path: draft.path, code: draft.code, run: draft.run, py: draft.py, ...(draft.framework ? { framework: draft.framework } : {}) };
-          let run = await runAcceptance(c.next, spec, o.signal, timeout);
+          const spec = { path: draft.path, code: draft.code, run: draft.run, py: draft.py, ...(draft.framework ? { framework: draft.framework } : {}), ...(croot.hoist ? { hoist: croot.hoist } : {}) };
+          let run = await runAcceptance(croot.next, spec, o.signal, timeout);
+          // The checks could not even start on the new code (a test tool went missing): that is not a failing check.
+          const gone = run.loadError || run.passed === 0 ? missingTool(`${run.loadError}\n${run.failures}\n${run.output ?? ""}`) : null;
+          if (gone) { warnings.push(`the checks could not run on the new code: ${gone}`); T.written = false; return code; }
           // A check that fails once and passes on a rerun is flaky: not evidence that the change is wrong, and not that it is
           // right either (a change that is wrong only some of the time looks exactly like this). Never READY on it: UNKNOWN.
           let flaky = 0;
           if (run.failed > 0 && process.env.APEX_RERUN !== "0") {
-            const again = await runAcceptance(c.next, spec, o.signal, timeout);
+            const again = await runAcceptance(croot.next, spec, o.signal, timeout);
             if (again.failed === 0 && !again.loadError && again.passed >= run.passed + run.failed) { flaky = run.failed; run = again; }
           }
           T.passed = run.passed;

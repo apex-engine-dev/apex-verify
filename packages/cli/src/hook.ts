@@ -26,7 +26,7 @@ export interface HookInput { cwd?: string; transcript_path?: string; session_id?
 
 /** The last thing the person asked for, from the agent's transcript (JSON lines). */
 export function lastUserPrompt(transcript: string): string {
-  let last = "";
+  let last = "", prev = "";
   for (const line of transcript.split("\n")) {
     if (!line.trim()) continue;
     let j: any; try { j = JSON.parse(line); } catch { continue; }
@@ -38,9 +38,17 @@ export function lastUserPrompt(transcript: string): string {
     if (typeof c === "string") text = c;
     else if (Array.isArray(c)) text = c.filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text).join("\n");
     text = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
-    if (text && !text.startsWith("<command-") && !text.startsWith("Caveat:")) last = text;
+    if (text && !text.startsWith("<command-") && !text.startsWith("Caveat:")) { prev = last && !isFollowUp(last) ? last : prev; last = text; }
   }
-  return last;
+  // "yes, go ahead" is not a task: the task is the request it answers, with the follow-up kept for context.
+  return isFollowUp(last) && prev ? `${prev}\n\n(Follow-up from the user: ${last})` : last;
+}
+
+/** A short reply that only agrees or nudges ("yes", "go ahead", "continue", "fix it"), not a task of its own. */
+export function isFollowUp(text: string): boolean {
+  const t = text.trim().toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
+  if (t.length > 60) return false;
+  return /^(?:(?:yes|yep|yeah|y|ok|okay|sure|please|pls|go|go ahead|do it|continue|keep going|proceed|carry on|sounds good|looks good|lgtm|fix it|fix them|try again|again|retry|next|done|thanks|thank you|perfect|great)\b\s*)+$/.test(t);
 }
 
 const gitOut = (cwd: string, args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
@@ -105,7 +113,19 @@ export async function runHook(stdin: string, env: NodeJS.ProcessEnv = process.en
   try {
     const a = parseVerifyArgs(["--task", task, "--dir", cwd, "--quiet", ...(env.APEX_NO_MODEL === "1" ? ["--no-model"] : []), ...(base !== "HEAD" ? ["--base", base] : [])], env);
     const { checker, secondChecker } = checkersFrom(a);
-    const report = await verify({ dir: a.dir, task: a.task, base: a.base, checker, secondChecker, freshInputs: a.freshInputs, timeoutSec: a.timeoutSec });
+    // Claude Code kills a hook after its timeout (300s in our hooks.json): stop first and say so, instead of the agent
+    // stopping with no verdict at all.
+    const budget = Number(env.APEX_HOOK_BUDGET_SEC ?? 270) * 1000;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), budget);
+    const timedOut = new Promise<null>((resolve) => ac.signal.addEventListener("abort", () => resolve(null), { once: true }));
+    const run = verify({ dir: a.dir, task: a.task, base: a.base, checker, secondChecker, freshInputs: a.freshInputs, timeoutSec: a.timeoutSec, signal: ac.signal });
+    run.catch(() => undefined);
+    let report: Awaited<ReturnType<typeof verify>> | null;
+    try { report = await Promise.race([run, timedOut]); }
+    catch (e) { if (!ac.signal.aborted) throw e; report = null; }
+    finally { clearTimeout(timer); }
+    if (!report || ac.signal.aborted) { out(JSON.stringify({ systemMessage: `Apex verify: UNKNOWN: it ran out of its ${Math.round(budget / 1000)}s time budget (set APEX_HOOK_BUDGET_SEC, or run \`apex verify\` yourself)` })); return 0; }
     const text = renderText(report);
     const message = `Apex verify says this change is ${report.verdict === "not_ready" ? "NOT READY" : report.verdict.toUpperCase()}. Do not stop yet.\n\n${text}`;
     st = { fp, verdict: report.verdict, message, blocks: st.blocks ?? 0, head: st.head, task }; // the counter belongs to the session, not to one version of the change

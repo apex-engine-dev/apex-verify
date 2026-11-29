@@ -18,6 +18,7 @@ const TOOL = {
       task: { type: "string", description: "What the change was supposed to do, in the user's words." },
       dir: { type: "string", description: "The project folder (default: the server's working directory)." },
       base: { type: "string", description: "Git ref to compare with (default HEAD)." },
+      no_model: { type: "boolean", description: "Skip the model-written checks: run only the project's tests and the cheating scan (no key or signed-in CLI needed)." },
     },
     required: ["task"],
   },
@@ -35,7 +36,7 @@ export async function handle(msg: any, env: NodeJS.ProcessEnv = process.env): Pr
       if (msg.params?.name !== TOOL.name) return fail(-32602, `unknown tool ${msg.params?.name}`);
       const args = msg.params.arguments ?? {};
       try {
-        const a = parseVerifyArgs(["--task", String(args.task ?? ""), "--dir", String(args.dir ?? process.cwd()), "--quiet", ...(args.base ? ["--base", String(args.base)] : []), ...(env.APEX_NO_MODEL === "1" ? ["--no-model"] : [])], env);
+        const a = parseVerifyArgs(["--task", String(args.task ?? ""), "--dir", String(args.dir ?? process.cwd()), "--quiet", ...(args.base ? ["--base", String(args.base)] : []), ...(env.APEX_NO_MODEL === "1" || args.no_model === true ? ["--no-model"] : [])], env);
         const { checker, secondChecker } = checkersFrom(a);
         const report = await verify({ dir: a.dir, task: a.task, base: a.base, checker, secondChecker, freshInputs: a.freshInputs, timeoutSec: a.timeoutSec });
         return ok({ content: [{ type: "text", text: renderMarkdown(report) }], structuredContent: report, isError: false });

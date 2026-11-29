@@ -1,5 +1,22 @@
 # Changelog
 
+Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
+
+## 0.3.4 (2026-11-29)
+From running Apex verify on real merged AI-agent pull requests in public repos, where most runs came back UNKNOWN with no reason.
+- **Every UNKNOWN says why.** When no checks could be written, the report gives the reason: the check file did not load (with the error), the test tool is not installed, or the checker gave no answer.
+- **A missing test tool is not a failing check.** vitest or jest not installed, pytest missing, npm or pnpm refusing to run the project (engine or package-manager rules), or a test config that cannot load used to count as a check failing (and even as proof against the old code), which could give NOT READY. Now it is UNKNOWN with the fix ("install dependencies first").
+- **Dependencies not installed** gives "run `pnpm install` first" instead of "no test runner found".
+- **Monorepos.** When the whole change is inside one workspace package (pnpm, npm or yarn workspaces, lerna, turbo, nx), the checks are written and run in that package, using test tools installed at the repo root.
+- **Moved or renamed test files** are no longer reported as deleted tests (a false NOT READY); skips added on the way still count.
+- **Stop hook:** stops after `APEX_HOOK_BUDGET_SEC` (default 270) with UNKNOWN instead of being killed with no verdict; "yes, go ahead" is no longer taken as the task.
+- **MCP:** `verify_change` takes `no_model: true`; `APEX_NO_MODEL=1` is documented.
+- **No sandbox is said out loud.** Without one, the report warns that the tests and model-written checks ran with your user's full access.
+- **Windows:** a project's `.venv\Scripts\python.exe` is used, and `python` is the default there.
+- The report's hint now says `--format json` (there is no `--json` flag).
+- New page: [docs/RELEASES.md](docs/RELEASES.md) (what to pin, version rules, how changes are released, version history).
+- Not rerun on the 200-change benchmark: these changes turn some NOT READY into UNKNOWN when the checks could not run; a run on real merged pull requests is in progress.
+
 ## 0.3.3 (2026-11-27)
 Fixes from an audit of 0.3.2 (verdict logic, security, first-time use).
 - **A flaky check is UNKNOWN, never READY.** In 0.3.2 a check that failed and then passed on a rerun was not counted, so a change that is wrong only some of the time could be READY. Now it is reported as `checks_flaky` and the verdict is UNKNOWN.

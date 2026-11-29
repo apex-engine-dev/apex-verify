@@ -212,14 +212,14 @@ export async function detectTestRunner(root: string, override?: string): Promise
   // pytest: test_*.py or *_test.py, run with the project's own environment when it has one.
   const rootTestPy = (await exists(path.join(root, "tests.py"))) ? "tests.py" : (await exists(path.join(root, "test.py"))) ? "test.py" : "";
   if (rootTestPy || (await findFile(root, (name) => /^(test_.*|.*_test)\.py$/.test(name)))) {
-    const venv = [".venv/bin/python", "venv/bin/python"].map((p) => path.join(root, p));
-    let py = "python3";
+    const venv = [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"].map((p) => path.join(root, p));
+    let py = process.platform === "win32" ? "python" : "python3";
     for (const v of venv) if (await exists(v)) { py = v; break; }
     // Only when pytest is installed for that Python: otherwise every version would "fail" for no reason.
     if (!(await canRun(py, ["-m", "pytest", "--version"]))) return null;
     // The interpreter that was just checked, by its full path: the sandbox the tools run in has its own PATH, where
     // a bare `python3` can be another Python without pytest (measured: run_tests said "0 passed, 1 failed").
-    if (py === "python3") py = (await whichOnPath("python3")) ?? py;
+    if (py === "python3" || py === "python") py = (await whichOnPath(process.platform === "win32" ? "python.exe" : py)) ?? py;
     // A lone test.py / tests.py at the root is not collected by pytest's default patterns: name it.
     return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", ...(rootTestPy && !(await findFile(root, (name) => /^(test_.*|.*_test)\.py$/.test(name))) ? [rootTestPy] : [])], timeoutSec: 180 };
   }
@@ -291,8 +291,8 @@ export async function checksOnlyRunner(root: string): Promise<TestRunner | null>
   const src = await names(path.join(root, "src"));
   if (top.includes("package.json") || [...top, ...src].some((n) => /\.(m?js|cjs)$/.test(n))) return { kind: "node", command: ["node", "--test"], timeoutSec: 60 };
   if (top.some((n) => n === "pyproject.toml" || n === "requirements.txt" || n === "setup.py" || /\.py$/.test(n)) || src.some((n) => /\.py$/.test(n))) {
-    let py = "python3";
-    for (const v of [".venv/bin/python", "venv/bin/python"].map((p) => path.join(root, p))) if (await exists(v)) { py = v; break; }
+    let py = process.platform === "win32" ? "python" : "python3";
+    for (const v of [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"].map((p) => path.join(root, p))) if (await exists(v)) { py = v; break; }
     if (await canRun(py, ["-m", "pytest", "--version"])) return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"], timeoutSec: 120 };
   }
   return null;

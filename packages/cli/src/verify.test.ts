@@ -609,3 +609,29 @@ test("0.3.3: a plain `node --test` script with tests in test/*.js (no .test. in 
   const r = await detectTestRunner(d);
   assert.deepEqual(r?.command, ["node", "--test"]);
 });
+
+test("0.3.4: a missing test tool is reported as missing, never as a failing check", async () => {
+  const { missingTool } = await import("apex-verify-engine");
+  assert.match(missingTool('npm error npx canceled due to missing packages and no YES option: ["vitest@5.1.2"]') ?? "", /vitest.*not installed/);
+  assert.match(missingTool("Error: Cannot find package 'vitest' imported from /x/a.test.ts") ?? "", /vitest/);
+  assert.match(missingTool("/usr/bin/python3: No module named pytest") ?? "", /pytest is not installed/);
+  assert.match(missingTool("npm error code EBADDEVENGINES") ?? "", /package manager/);
+  assert.equal(missingTool("AssertionError: expected 'a' to equal 'b'"), null);
+  assert.equal(missingTool("Error: Cannot find module './slug.js'"), null);
+});
+
+test("0.3.4: in a monorepo, checks go to the workspace package the change is about", async () => {
+  const { changedPackage } = await import("./verify.js");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "apex-mono-"));
+  write(d, "package.json", JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }));
+  for (const p of ["packages/client/src", "packages/server/src"]) fs.mkdirSync(path.join(d, p), { recursive: true });
+  write(d, "packages/client/package.json", JSON.stringify({ name: "client" }));
+  write(d, "packages/server/package.json", JSON.stringify({ name: "server" }));
+  assert.equal(await changedPackage(d, ["packages/client/src/a.ts", "packages/client/src/b.ts", "README.md", ".changeset/x.md"]), "packages/client");
+  assert.equal(await changedPackage(d, ["packages/client/src/a.ts", "packages/server/src/c.ts"]), null);
+  assert.equal(await changedPackage(d, ["packages/client/src/a.ts", "spec/openapi.yml"]), null);
+  assert.equal(await changedPackage(d, ["scripts/x.md"]), null);
+  const single = fs.mkdtempSync(path.join(os.tmpdir(), "apex-single-"));
+  write(single, "package.json", JSON.stringify({ name: "p" }));
+  assert.equal(await changedPackage(single, ["src/a.js"]), null);
+});

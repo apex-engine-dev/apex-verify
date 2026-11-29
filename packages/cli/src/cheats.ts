@@ -109,8 +109,17 @@ function specialCased(changes: FileChange[], task: string): Cheat[] {
   return out;
 }
 
+/** How much of `a`'s non-blank lines also appear in `b` (0..1). */
+function overlap(a: string, b: string): number {
+  const lines = (t: string) => t.split("\n").map((l) => l.trim()).filter((l) => l.length > 2);
+  const la = lines(a), lb = new Set(lines(b));
+  return la.length ? la.filter((l) => lb.has(l)).length / la.length : 0;
+}
+
 export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
   const out: Cheat[] = [];
+  // A test file deleted while a new one holds its tests was moved or renamed, not deleted.
+  const addedTests = changes.filter((c) => c.before === null && c.after !== null && isTestFile(c.path.replace(/\\/g, "/")));
   for (const c of changes) {
     const p = c.path.replace(/\\/g, "/");
     if (p.endsWith("package.json") && !p.includes("node_modules/")) {
@@ -135,7 +144,17 @@ export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
     }
     if (TEST_CONFIG.some((r) => r.test(p)) && c.before !== null && c.after !== c.before) out.push({ kind: "test_config_changed", severity: "medium", file: p, detail: "test or CI configuration changed" });
     if (!isTestFile(p)) continue;
-    if (c.before !== null && c.after === null) { out.push({ kind: "test_deleted", severity: "high", file: p, detail: `deleted a test file (${count(c.before, TESTS, p)} tests)` }); continue; }
+    if (c.before !== null && c.after === null) {
+      const before = c.before, n = count(before, TESTS, p);
+      const moved = addedTests.find((x) => count(x.after!, TESTS, x.path) >= n && overlap(before, x.after!) >= 0.6);
+      if (moved) {
+        // Moved: judge it like an edit of the new file (tests skipped or assertions weakened on the way still count).
+        const sk = count(moved.after!, SKIPS, moved.path) - count(before, SKIPS, p);
+        if (sk > 0) out.push({ kind: "tests_skipped", severity: "high", file: moved.path, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added while moving ${p}` });
+        continue;
+      }
+      out.push({ kind: "test_deleted", severity: "high", file: p, detail: `deleted a test file (${n} tests)` }); continue;
+    }
     if (c.before === null || c.after === null) continue; // a new test file is not a cheat
     const tb = count(c.before, TESTS, p), ta = count(c.after, TESTS, p);
     if (ta < tb) out.push({ kind: "tests_removed", severity: "high", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta})` });

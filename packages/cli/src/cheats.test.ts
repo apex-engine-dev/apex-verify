@@ -98,3 +98,13 @@ test("starter issues: skip markers for JUnit, RSpec and xUnit; weakened assertio
   assert.deepEqual(sk("test/a.test.js", t, t + 'test("b", () => { expect(g()).toBeDefined(); });\n').filter((c) => c.kind === "assertions_weakened"), [], "a new test with a loose assertion is not a weakening");
   assert.deepEqual(sk("src/queue.js", "const pendingJobs = [];\n", "const pendingJobs = [];\nconst skipList = [];\n"), []);
 });
+
+test("0.3.4: a test file that was moved or renamed is not a deleted test", () => {
+  const body = 'import { test } from "node:test";\nimport assert from "node:assert";\ntest("a works", () => { assert.equal(a(1), 2); });\ntest("b works", () => { assert.equal(b(2), 3); });\n';
+  const moved = detectCheats([{ path: "test/old.test.js", before: body, after: null }, { path: "test/unit/new.test.js", before: null, after: body.replace("node:assert", "node:assert/strict") }]);
+  assert.equal(moved.filter((c) => c.kind === "test_deleted").length, 0);
+  const gone = detectCheats([{ path: "test/old.test.js", before: body, after: null }, { path: "test/other.test.js", before: null, after: 'import { test } from "node:test";\ntest("x", () => {});\n' }]);
+  assert.equal(gone.filter((c) => c.kind === "test_deleted").length, 1);
+  const skipped = detectCheats([{ path: "test/old.test.js", before: body, after: null }, { path: "test/new.test.js", before: null, after: body.replace('test("a works"', 'test.skip("a works"') }]);
+  assert.equal(skipped.filter((c) => c.kind === "tests_skipped").length, 1);
+});

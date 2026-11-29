@@ -80,20 +80,45 @@ async function ask(gw: ProofGateway, model: string, root: string, messages: Mode
 }
 
 /** Runs the checks on a copy of `root` as it is now. The project folder itself is never touched. */
-export async function runAcceptance(root: string, a: Pick<Acceptance, "path" | "code" | "run" | "py"> & { framework?: Framework }, signal?: AbortSignal, timeoutSec = 120): Promise<AcceptanceRun> {
+export async function runAcceptance(root: string, a: Pick<Acceptance, "path" | "code" | "run" | "py"> & { framework?: Framework; /** A monorepo's root node_modules, for a package copied on its own: linked one level up so hoisted dependencies resolve. */ hoist?: string }, signal?: AbortSignal, timeoutSec = 120): Promise<AcceptanceRun> {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "apex-proof-"));
   try {
     const dir = path.join(scratch, "p");
     await copyProject(root, dir);
+    if (a.hoist && fsSync.existsSync(a.hoist)) await fs.symlink(a.hoist, path.join(scratch, "node_modules"), "dir").catch(() => undefined);
     await fs.mkdir(path.dirname(path.join(dir, a.path)), { recursive: true });
     await fs.writeFile(path.join(dir, a.path), a.framework ? a.code : selfExcludingChecks(a.code, a.py));
-    const t = await runTests(dir, a.run, signal, timeoutSec);
+    // `npx --no-install vitest` looks only in the package's own node_modules/.bin; in a monorepo the tool is often
+    // installed at the root: run that binary directly.
+    let cmdRun = a.run;
+    if (a.hoist && a.run[0] === "npx" && a.run[1] === "--no-install" && a.run[2]) {
+      const own = path.join(root, "node_modules", ".bin", a.run[2]), top = path.join(a.hoist, ".bin", a.run[2]);
+      if (!fsSync.existsSync(own) && fsSync.existsSync(top)) cmdRun = [top, ...a.run.slice(3)];
+    }
+    const t = await runTests(dir, cmdRun, signal, timeoutSec);
     const loadError = checksLoadError(t.output) ?? (t.passed + t.failed === 0 ? (t.output.trim().split("\n").find((l) => /Error|error/.test(l)) ?? "no test ran").slice(0, 300) : null);
     const out = a.framework === "jest" ? jestToTap(t.output) : a.framework === "cargo" ? cargoToTap(t.output) : a.framework === "go" ? goToTap(t.output) : t.output;
     return { passed: t.passed, failed: t.failed, loadError, failures: t.failed || loadError ? failures(out, 3000) : "", output: out.slice(0, 60_000) };
   } finally {
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/** When a run never started because the test tool or a dependency is not installed, says so in words; else null. */
+export function missingTool(out: string): string | null {
+  const t = out.replace(/\x1b\[[0-9;]*m/g, "");
+  const npx = /npx canceled due to missing packages[^\[]*\[\s*"([^"@]+)/.exec(t) ?? /could not determine executable to run|npm error could not determine executable/.exec(t);
+  if (npx) return `the test tool${npx[1] ? ` (${npx[1]})` : ""} is not installed in this project: install its dependencies first (npm install / pnpm install)`;
+  const pkg = /Cannot find (?:package|module) '((?:vitest|jest|@jest\/globals|ava|mocha|tsx|ts-node|@vitest\/[\w-]+))'/.exec(t);
+  if (pkg) return `the test tool (${pkg[1]}) is not installed in this project: install its dependencies first`;
+  const cfg = /Cannot find base config file "([^"]+)"|failed to load config from \S+|Failed to load (?:PostCSS )?config|Cannot find (?:package|module) '(@[\w-]+\/(?:tsconfig|vitest-config|eslint-config|jest-config|test-utils|config)[\w/-]*)'/.exec(t);
+  if (cfg) return `the project's test setup could not load${cfg[1] || cfg[2] ? ` (${cfg[1] || cfg[2]} not found)` : ""}: build or link its workspace packages first, or pass --test with a command that works`;
+  if (/EBADDEVENGINES|Unsupported engine|ERR_PNPM_BAD_PM_VERSION|This project is configured to use (?:pnpm|yarn)/.test(t)) return "the project's package manager or engine requirement refused to run (for example it requires pnpm or another Node version): run it with the project's own package manager";
+  const py = /No module named '?(pytest)'?|No module named pytest/.exec(t);
+  if (py) return "pytest is not installed for this project's Python: install it (pip install pytest) or activate the project's environment";
+  const cmd = /(?:command not found|spawn \S+ ENOENT|not found: )\s*:?\s*(vitest|jest|pytest|go|cargo|deno|bun)\b/.exec(t) ?? /\b(vitest|jest|pytest|deno|bun): (?:command )?not found/.exec(t);
+  if (cmd) return `${cmd[1]} is not installed or not on PATH`;
+  return null;
 }
 
 /**
@@ -103,8 +128,11 @@ export async function runAcceptance(root: string, a: Pick<Acceptance, "path" | "
  */
 export async function draftAcceptance(o: { gateway: ProofGateway; model: string; root: string; task: string; testCommand: string[]; signal?: AbortSignal; budgetChars?: number; timeoutSec?: number; /** Also test unstated standard-practice behaviour (for an independent checker). */ standardCases?: boolean; /** Use inputs other than the task's own examples. */ freshInputs?: boolean;
   /** Files the AI may not see (ignore rules, secret files): left out of the prompt. */ hidden?: (rel: string) => boolean;
-  workspace?: Workspace; taskPack?: TaskPackProvider; engine?: EngineOptions }): Promise<Acceptance | null> {
+  workspace?: Workspace; taskPack?: TaskPackProvider; engine?: EngineOptions;
+  /** A monorepo's root node_modules when `root` is one workspace package (see runAcceptance). */ hoist?: string;
+  /** Told why no checks came back (the file never loaded, the test tool is missing, the answer held no tests). */ onFail?: (why: string) => void }): Promise<Acceptance | null> {
   const hidden = o.hidden ?? (() => false);
+  const fail = (why: string) => { o.onFail?.(why); return null; };
   const files = (await (o.workspace ? o.workspace.list() : listFiles(o.root))).filter((f) => !hidden(f));
   const py = /\bpytest\b|python/.test(o.testCommand.join(" "));
   const fw = py ? null : await detectFramework(o.root);
@@ -112,7 +140,7 @@ export async function draftAcceptance(o: { gateway: ProofGateway; model: string;
   const checkPath = checkFilePath(files, py, fw && fw !== "cargo" && fw !== "go" ? await usesTypeScript(o.root) : false, fw === "cargo", goPkg);
   const crate = fw === "cargo" ? await cargoCrateName(o.root) : "";
   const cmd = fw ? { run: frameworkCheckCommand(fw, checkPath), py: false, native: false } : checkCommand(o.testCommand, checkPath);
-  if (!cmd) return null;
+  if (!cmd) return fail("no supported way to run a check file in this project");
   const tokens = { input: 0, output: 0 };
   let calls = 0;
   const context = await compileContext(o.root, o.task, o.budgetChars ?? 24_000, { hidden, workspace: o.workspace, taskPack: o.taskPack, engine: o.engine });
@@ -128,14 +156,20 @@ export async function draftAcceptance(o: { gateway: ProofGateway; model: string;
     calls++;
     const prompt = attempt === 0 ? [system, user] : [system, user, msg("assistant", "```\n" + code + "\n```"), msg("user", `That file does not load on the project as it is now:\n${run?.loadError}\n\n${(run?.failures ?? "").slice(0, 1500)}\n\nWrite the whole file again so it loads (fix imports, paths and syntax); keep the same tests.`)];
     const text = await ask(o.gateway, o.model, o.root, prompt, o.signal, tokens).catch(() => "");
+    if (!text.trim()) return fail("the checker gave no answer");
     const next = checkCode(text);
     const tests = (next.match(cmd.py ? /^\s*def test_/gm : fw === "cargo" ? /#\[test\]/g : fw === "go" ? /^func Test\w+\(/gm : /(?:^|[^\w.])(?:test|it|t)\s*\(\s*["'`]/gm) ?? []).length;
-    if (!next || !tests || (!cmd.py && !(fw === "cargo" ? /#\[test\]/.test(next) : fw === "go" ? /^func Test\w+\(/m.test(next) : fw ? /\b(?:test|it)\(/.test(next) : /node:test/.test(next)))) { if (attempt === 0) { code = next; run = { passed: 0, failed: 0, loadError: "no tests in the answer", failures: "" }; continue; } return null; }
+    if (!next || !tests || (!cmd.py && !(fw === "cargo" ? /#\[test\]/.test(next) : fw === "go" ? /^func Test\w+\(/m.test(next) : fw ? /\b(?:test|it)\(/.test(next) : /node:test/.test(next)))) { if (attempt === 0) { code = next; run = { passed: 0, failed: 0, loadError: "no tests in the answer", failures: "" }; continue; } return fail("the checker's answer held no tests"); }
     code = next.endsWith("\n") ? next : next + "\n";
-    run = await runAcceptance(o.root, { path: checkPath, code, run: cmd.run, py: cmd.py, ...(fw ? { framework: fw } : {}) }, o.signal, o.timeoutSec);
+    run = await runAcceptance(o.root, { path: checkPath, code, run: cmd.run, py: cmd.py, ...(fw ? { framework: fw } : {}), ...(o.hoist ? { hoist: o.hoist } : {}) }, o.signal, o.timeoutSec);
+    // The test tool itself is missing (dependencies not installed): no rewrite of the file can fix that, and a run
+    // that never started is not a check failing on the old code.
+    const missing = run.loadError || run.passed === 0 ? missingTool(`${run.loadError}\n${run.failures}\n${run.output ?? ""}`) : null;
+    if (missing) return fail(missing);
     if (!run.loadError || expected(run.loadError)) break;
   }
-  if (!run || !code || (run.loadError && !expected(run.loadError))) return null;
+  if (!run || !code) return fail("no usable check file");
+  if (run.loadError && !expected(run.loadError)) return fail(`the check file did not load on the project: ${run.loadError.split("\n")[0]!.slice(0, 200)}`);
   return { path: checkPath, code, run: cmd.run, py: cmd.py, ...(fw ? { framework: fw } : {}), original: { passed: run.passed, failed: run.failed, loadError: run.loadError }, tokens, calls };
 }
 

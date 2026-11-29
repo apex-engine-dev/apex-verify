@@ -1,0 +1,55 @@
+# Releases and change management
+
+How Apex verify is versioned, how a change gets into a release, and what each version changed. Full details are in [CHANGELOG.md](../CHANGELOG.md); the downloads are on the [releases page](https://github.com/apex-engine-dev/apex-verify/releases).
+
+## Which version to use
+
+| You use | You get | Updates |
+|---|---|---|
+| `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/latest/download/apex-verify.tgz` | the latest release | every run |
+| `https://github.com/apex-engine-dev/apex-verify/releases/download/vX.Y.Z/apex-verify-X.Y.Z.tgz` | exactly that version | never |
+| GitHub Action `apex-engine-dev/apex-verify@v1` | the latest release of major version 1 | when `v1` is moved, right after a release is published |
+| GitHub Action `apex-engine-dev/apex-verify@vX.Y.Z` | exactly that version | never |
+| Claude Code plugin | the version pinned in the plugin | when you update the plugin |
+
+For a required check in CI, pin `@vX.Y.Z` and update on purpose: a new version can change verdicts (see below).
+
+## Version numbers
+
+Apex verify is before 1.0, so:
+- **Minor** (0.**3**.0): a new capability, a new default, or anything that changes the report format or the meaning of a verdict.
+- **Patch** (0.3.**4**): fixes and smaller improvements. A patch can still change some verdicts, usually from a wrong one to UNKNOWN; the release notes say when it does.
+- The exit codes (`0` ready, `1` not ready, `3` unknown, `2` could not run) and the JSON report's `schema` field are kept stable; a change to either is called out at the top of the notes.
+
+## How a change gets into a release
+
+1. **A pull request** with a test for the change. CI runs on Linux (with the bubblewrap sandbox), macOS, Windows (AppContainer sandbox), the supported test frameworks, the packed bundle, the container recipe, and a benchmark smoke test. Commits are signed off (DCO).
+2. **Verdict changes are measured or labelled.** A change to how checks are written or judged is either rerun on the benchmark ([benchmark/](../benchmark)), with the numbers in the release notes, or the notes say plainly that it was not rerun.
+3. **Release:** the version is set in every place that names it, the pull request is merged, the commit is tagged `vX.Y.Z`, and the release is published from GitHub (which also updates the Marketplace listing). A workflow attaches `apex-verify-X.Y.Z.tgz` and `apex-verify.tgz`. Only after both exist is `v1` moved to the new tag, so `@v1` never points at a version without a bundle.
+4. **Corrections stay visible.** When a published number turns out wrong, the release notes say so and the README keeps the withdrawn row with the correction (see 0.2.4).
+5. **Security fixes** are reported privately ([SECURITY.md](../SECURITY.md)), fixed, released, and then described in the notes.
+
+Found a version that made things worse? [Open an issue](https://github.com/apex-engine-dev/apex-verify/issues/new/choose) with the two versions and the change; pin the older version meanwhile.
+
+## Version history
+
+"Verdicts" says whether a version can change the verdict on the same change and task.
+
+| Version | Date | Headline | Verdicts |
+|---|---|---|---|
+| [0.3.4](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.4) | 2026-11-29 | Every UNKNOWN says why; a missing test tool is never a failing check; monorepos; moved tests; hook time limit | yes: some NOT READY become UNKNOWN (setup errors, moved tests). Not rerun on the benchmark yet |
+| [0.3.3](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.3) | 2026-11-27 | Flaky checks are UNKNOWN; test-command edits caught; Action runs PR code sandboxed | yes: flaky READY → UNKNOWN; test-script edits can become NOT READY |
+| [0.3.2](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.2) | 2026-11-26 | Flaky checks no longer block; opt-in agreement vote (`APEX_VOTE=1`) | yes (flaky) |
+| [0.3.1](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.1) | 2026-11-25 | Second look at out-of-date tests | yes: false alarms 23 → 16 of 93, catches unchanged (106 of 107) |
+| [0.3.0](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.0) | 2026-11-25 | No API key needed (signed-in Claude Code or Gemini CLI) | new checker option |
+| [0.2.9](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.9) | 2026-11-25 | Action re-runs reuse the same checks; signed check cache | yes (re-runs are stable) |
+| [0.2.8](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.8) | 2026-11-23 | Gemini CLI hook retry fix; false-alarm and hook studies | hook only |
+| [0.2.7](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.7) | 2026-11-23 | Action downloads the release bundle | no |
+| [0.2.6](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.6) | 2026-11-23 | pnpm/yarn/bun, more skip markers, weakened assertions, `.apex-verify.json` | yes (cheat scan) |
+| [0.2.5](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.5) | 2026-11-23 | Tests that modify `node_modules` are NOT READY | yes |
+| [0.2.4](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.4) | 2026-11-23 | Correction to published results; sandbox hardening | yes (tests now run on more projects) |
+| [0.2.3](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.3) | 2026-11-23 | Second review round: diff safety, missed regressions | yes |
+| [0.2.2](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.2) | 2026-11-23 | Marketplace name | no |
+| [0.2.1](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.1) | 2026-11-23 | Security and robustness fixes from a full review | yes |
+| [0.2.0](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.2.0) | 2026-11-23 | First release of `apex verify` | — |
+| 0.1.0 | — | Prototype (engine, agent runner, benchmark harness) | — |

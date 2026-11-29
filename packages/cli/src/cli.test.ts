@@ -19,3 +19,13 @@ test("openAiClient reports an HTTP error as an error event", async () => {
   assert.equal(ev[0]?.type, "error");
 });
 
+
+test("0.3.4: a short follow-up like 'yes, go ahead' is not taken as the task", async () => {
+  const { lastUserPrompt, isFollowUp } = await import("./hook.js");
+  const line = (t: string) => JSON.stringify({ type: "user", message: { role: "user", content: t } });
+  const tr = [line("Make slugify collapse runs of spaces into one dash"), JSON.stringify({ type: "assistant", message: { role: "assistant", content: "Plan..." } }), line("yes, go ahead")].join("\n");
+  assert.match(lastUserPrompt(tr), /^Make slugify collapse runs of spaces into one dash/);
+  assert.match(lastUserPrompt(tr), /Follow-up from the user: yes, go ahead/);
+  assert.equal(isFollowUp("Now also handle tabs the same way"), false);
+  assert.equal(lastUserPrompt([line("Fix the parser"), line("Now also handle tabs")].join("\n")), "Now also handle tabs");
+});
