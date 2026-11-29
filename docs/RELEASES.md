@@ -37,6 +37,7 @@ Found a version that made things worse? [Open an issue](https://github.com/apex-
 
 | Version | Date | Headline | Verdicts |
 |---|---|---|---|
+| [0.3.6](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.6) | 2026-11-29 | Checks go to the project's own test folder; unloadable check files are load errors; sandbox network errors are setup errors | yes: fewer false NOT READY and false 'check looks wrong' |
 | [0.3.5](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.5) | 2026-11-29 | Build-first test scripts are not tampering; no false skip from strings; workspace test counts; comment lists the checks | yes: fewer false NOT READY |
 | [0.3.4](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.4) | 2026-11-29 | Every UNKNOWN says why; a missing test tool is never a failing check; monorepos; moved tests; hook time limit | yes: some NOT READY become UNKNOWN (setup errors, moved tests). Not rerun on the benchmark yet |
 | [0.3.3](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.3) | 2026-11-27 | Flaky checks are UNKNOWN; test-command edits caught; Action runs PR code sandboxed | yes: flaky READY → UNKNOWN; test-script edits can become NOT READY |

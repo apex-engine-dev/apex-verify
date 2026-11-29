@@ -663,3 +663,10 @@ test("0.3.6: a check run that fails only because it cannot download dependencies
   assert.match(missingTool('go: github.com/x/y@v1.2.3: Get "https://proxy.golang.org/github.com/x/y/@v/v1.2.3.zip": dial tcp: lookup proxy.golang.org: no such host') ?? "", /no network/);
   assert.match(missingTool("npm error code ENOTFOUND") ?? "", /no network/);
 });
+
+test("0.3.6: the check goes to the project's own test folder, never into fixtures or benchmark data", async () => {
+  const { checkFilePath, checksLoadError } = await import("apex-verify-engine");
+  assert.equal(checkFilePath(["benchmark/tasks/csv/hidden/test/a.test.js", "packages/cli/src/x.test.ts", "test/b.test.js"], false), "test/apex-task-check.test.js");
+  assert.equal(checkFilePath(["benchmark/tasks/csv/hidden/test/a.test.js", "examples/test/c.js"], false), "test/apex-task-check.test.js");
+  assert.match(checksLoadError("ReferenceError: require is not defined in ES module scope, you can use import instead\n✖ test/apex-task-check.test.js (2ms)\nℹ pass 0\nℹ fail 1\n") ?? "", /require is not defined/);
+});

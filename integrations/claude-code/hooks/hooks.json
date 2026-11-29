@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.5/apex-verify.tgz verify --hook",
+            "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.6/apex-verify.tgz verify --hook",
             "timeout": 300
           }
         ]

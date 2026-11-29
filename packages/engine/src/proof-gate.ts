@@ -51,7 +51,11 @@ const msg = (role: ModelMessage["role"], content: string): ModelMessage => ({ id
 export function checkFilePath(files: string[], py: boolean, ts = false, rust = false, go: { dir: string } | null = null): string {
   if (go) return `${go.dir ? go.dir + "/" : ""}apex_task_check_test.go`;
   if (rust) return "tests/apex_task_check.rs";
-  const testDir = files.map((f) => /^(.*\/)?tests?\//.exec(f)?.[0]).find(Boolean) ?? (py ? "tests/" : "test/");
+  // The project's own test folder, the shallowest one, never one inside fixtures, examples or benchmark data (a check
+  // placed in benchmark/tasks/x/hidden/test/ ran under that folder's rules, not the project's).
+  const skip = /(^|\/)(benchmark|benchmarks|fixtures?|__fixtures__|examples?|testdata|test-data|vendor|third_party|hidden|node_modules)\//i;
+  const dirs = [...new Set(files.map((f) => /^(.*\/)?tests?\//.exec(f)?.[0]).filter((d): d is string => !!d && !skip.test(d)))].sort((a, b) => a.split("/").length - b.split("/").length || a.length - b.length);
+  const testDir = dirs[0] ?? (py ? "tests/" : "test/");
   return py ? `${testDir}test_apex_task_check.py` : `${testDir}apex-task-check.test.${ts ? "ts" : "js"}`;
 }
 
@@ -147,7 +151,12 @@ export async function draftAcceptance(o: { gateway: ProofGateway; model: string;
   const context = await compileContext(o.root, o.task, o.budgetChars ?? 24_000, { hidden, workspace: o.workspace, taskPack: o.taskPack, engine: o.engine });
   const examples = await testExamples(o.root, files, o.task, cmd.py, 2, o.workspace);
   const system = msg("system", `You write tests; you never change the project's code. Answer with one \`\`\`${cmd.py ? "python" : fw === "cargo" ? "rust" : fw === "go" ? "go" : "js"} code block holding the whole new test file, and nothing else.`);
-  const user = msg("user", `${context}\n\n${acceptancePrompt(o.task, checkPath, cmd.py, o.standardCases, o.freshInputs, fw, crate, goPkg?.pkg)}${examplesBlock(examples, cmd.py)}`);
+  // Say which module system a plain .js check file gets, so it is not written with require in an ES module project.
+  let moduleHint = "";
+  if (!cmd.py && !fw && checkPath.endsWith(".js")) {
+    try { const t = JSON.parse(fsSync.readFileSync(path.join(o.root, "package.json"), "utf8")).type; moduleHint = t === "module" ? "\n\nThe project's package.json has \"type\": \"module\": write the file as an ES module (import, never require)." : "\n\nThe project's package.json is CommonJS (no \"type\": \"module\"): write the file with require, or with dynamic import() for ES modules."; } catch { /* no package.json */ }
+  }
+  const user = msg("user", `${context}\n\n${acceptancePrompt(o.task, checkPath, cmd.py, o.standardCases, o.freshInputs, fw, crate, goPkg?.pkg)}${moduleHint}${examplesBlock(examples, cmd.py)}`);
   const own = requestOnly(o.task);
   const expected = expectedLoadError(namedExports(own), [...new Set(own.match(/[\w-]+(?:\/[\w.-]+)+\.(?:m?[jt]sx?|cjs|py)\b/g) ?? [])].filter((f) => !files.includes(f)));
   let code = "";

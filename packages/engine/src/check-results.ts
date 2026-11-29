@@ -97,6 +97,12 @@ export function checksLoadError(output: string): string | null {
     const err = lines.map((l) => l.replace(/^#\s?/, "")).find((l) => /^[ \t]*(?:\w*Error\b|Error \[)/.test(l));
     return (err ?? "the file did not load").trim().slice(0, 300);
   }
+  // The file itself could not be loaded (module system mixed up, a syntax error): whatever the reporter counted as a
+  // "failed test", nothing in the file ran.
+  if (!tests.some((t) => t.ok)) {
+    const load = lines.find((l) => /ReferenceError: (?:require|module|exports|__dirname) is not defined|Cannot use import statement outside a module|ERR_REQUIRE_ESM|ERR_MODULE_NOT_FOUND|SyntaxError: /.test(l));
+    if (load) return load.trim().slice(0, 300);
+  }
   if (/ERROR collecting|errors? during collection/.test(output)) {
     const e = lines.find((l) => /^E\s+\S/.test(l));
     return (e ? e.replace(/^E\s+/, "") : "the test file did not load").trim().slice(0, 300);

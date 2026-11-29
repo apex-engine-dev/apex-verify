@@ -2,6 +2,13 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.6 (2026-11-29)
+From the first run of this repository's own pull requests with a checker key, and the real-world study.
+- **The check file goes into the project's own test folder.** It went into the first `test/` folder found, which here was `benchmark/tasks/csv/hidden/test/`; now the shallowest test folder that is not fixtures, examples, benchmark data or vendored code.
+- **A check file that cannot load is a load error, not a failing check.** A file written with `require` in an ES module project (or with a syntax error) was counted as one failing check, "proven" on the old code, and then judged wrong by the second look. Now it is a load error, so the checker is asked to fix the file. The checker is also told the project's module system up front.
+- **Dependency downloads blocked by the sandbox are setup errors.** A Go check that could not fetch modules from proxy.golang.org (the sandbox has no network) gave NOT READY on a change that needed no fix; now it is UNKNOWN with "download dependencies first".
+- This repository's workflow can be run by hand and reads the `GEMINI_API_KEY` or `GEMINI_API` secret.
+
 ## 0.3.5 (2026-11-29)
 From Apex verify's comments on this repository's own release pull requests: #45 said NOT READY by mistake, #47 said NOT READY by mistake for another reason, and both had no checker.
 - **A test script that builds first is not "tampering".** When the original code's tests ran a build (`npm run build && ...`) they wrote into Apex verify's copy of the original, and every later comparison reported "code in this change modified Apex verify's copy". Only writes made while the change's code runs count now.
