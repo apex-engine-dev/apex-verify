@@ -53,9 +53,11 @@ export function openAiClient(o: OpenAiClientOptions): ModelClient {
       const dec = new TextDecoder();
       let buf = "";
       let full = "";
-      let truncated = false;
+      let truncated = false, events = 0, raw = "";
       for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        buf += dec.decode(chunk, { stream: true });
+        const text = dec.decode(chunk, { stream: true });
+        if (raw.length < 300) raw += text;
+        buf += text;
         let nl: number;
         while ((nl = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, nl).trim();
@@ -65,12 +67,16 @@ export function openAiClient(o: OpenAiClientOptions): ModelClient {
           if (data === "[DONE]") continue;
           let j: any;
           try { j = JSON.parse(data); } catch { continue; }
+          events++;
+          if (j.error) { yield { type: "error", message: `the model API answered with an error: ${String(j.error.message ?? JSON.stringify(j.error)).slice(0, 300)}` }; return; }
           const delta = j.choices?.[0]?.delta?.content;
           if (typeof delta === "string" && delta) { full += delta; yield { type: "text-delta", text: delta }; }
           if (j.choices?.[0]?.finish_reason === "length") truncated = true;
           if (j.usage) yield { type: "usage", inputTokens: j.usage.prompt_tokens, outputTokens: j.usage.completion_tokens };
         }
       }
+      // A 200 that is not a chat-completions stream (a retired endpoint that answers "OK", a proxy's page) is an error, not an empty answer.
+      if (!events) { yield { type: "error", message: `the endpoint did not answer like an OpenAI-compatible chat API (it sent ${JSON.stringify(raw.trim().slice(0, 80))}); check --base-url and the model` }; return; }
       if (truncated) yield { type: "truncated" };
       yield { type: "message-complete", message: { content: full } };
       yield { type: "done" };

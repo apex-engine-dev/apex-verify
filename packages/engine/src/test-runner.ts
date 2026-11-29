@@ -247,7 +247,9 @@ export function readTestOutput(output: string, errored: boolean): { passed: numb
   let failed = (plain.match(/^not ok \d+ - (?![^\n]*#[ \t]*(?:SKIP|TODO)\b)/gim) ?? []).length;
   const names = [...plain.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1].trim());
   // node:test summary, TAP ("# pass 84") or spec reporter ("ℹ pass 84"): the most reliable count when present.
-  const sumPass = num(/^[ \t]*[#ℹ]\s*pass (\d+)[ \t]*$/m), sumFail = num(/^[ \t]*[#ℹ]\s*fail (\d+)[ \t]*$/m);
+  // Every summary counts: an npm workspaces run (or several test files run one after another) prints one per run.
+  const sumAll = (re: RegExp) => { let n: number | null = null; for (const m of plain.matchAll(re)) n = (n ?? 0) + Number(m[1]); return n; };
+  const sumPass = sumAll(/^[ \t]*[#ℹ]\s*pass (\d+)[ \t]*$/gm), sumFail = sumAll(/^[ \t]*[#ℹ]\s*fail (\d+)[ \t]*$/gm);
   if (sumPass !== null || sumFail !== null) {
     passed = sumPass ?? 0; failed = sumFail ?? 0;
     for (const m of plain.matchAll(/^[ \t]*✖\s+(.+?)(?:\s+\([\d.]+m?s\))?[ \t]*$/gm)) if (!/^failing tests:?$/i.test(m[1])) names.push(m[1]);

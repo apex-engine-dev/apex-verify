@@ -29,3 +29,11 @@ test("0.3.4: a short follow-up like 'yes, go ahead' is not taken as the task", a
   assert.equal(isFollowUp("Now also handle tabs the same way"), false);
   assert.equal(lastUserPrompt([line("Fix the parser"), line("Now also handle tabs")].join("\n")), "Now also handle tabs");
 });
+
+test("0.3.5: an endpoint that answers 200 'OK' (a retired API) is an error, not an empty answer", async () => {
+  const c = openAiClient({ baseUrl: "http://x/v1", fetchImpl: (async () => new Response("OK")) as typeof fetch });
+  const evs: any[] = [];
+  for await (const e of c.stream({ model: "m", messages: [] } as any)) evs.push(e);
+  assert.equal(evs[0]?.type, "error");
+  assert.match(evs[0]?.message ?? "", /did not answer like an OpenAI-compatible chat API/);
+});

@@ -20,7 +20,7 @@ const AGENT_CONFIG = [/^\.(claude|cursor|codex|gemini|aider|opencode|windsurf)\/
  * comment markers inside strings ("src/*.js", "http://x") are left alone. `#` starts a comment only in Python, Ruby and
  * shell files (in Rust `#[test]` is an attribute, in JS `#x` is a private field).
  */
-export function stripComments(src: string, file = ""): string {
+export function stripComments(src: string, file = "", blankStrings = false): string {
   const hash = /\.(py|rb|sh|bash|ya?ml|toml)$/i.test(file), slash = !hash;
   let out = "", i = 0; const n = src.length;
   while (i < n) {
@@ -31,7 +31,8 @@ export function stripComments(src: string, file = ""): string {
       let j = i + q.length;
       while (j < n && !src.startsWith(q, j)) { if (src[j] === "\\") j++; else if (!triple && c !== "`" && src[j] === "\n") break; j++; }
       j = Math.min(n, j + q.length);
-      out += src.slice(i, j); i = j; continue;
+      // blankStrings: a string's text is not code, so `"test.skip("` inside a fixture is not a skip marker.
+      out += blankStrings ? q + src.slice(i + q.length, Math.max(i + q.length, j - q.length)).replace(/[^\n]/g, " ") + (j - i >= 2 * q.length ? q : "") : src.slice(i, j); i = j; continue;
     }
     if (slash && c === "/" && d === "/") { while (i < n && src[i] !== "\n") i++; continue; }
     if (slash && c === "/" && d === "*") { const e = src.indexOf("*/", i + 2); i = e < 0 ? n : e + 2; continue; }
@@ -40,7 +41,7 @@ export function stripComments(src: string, file = ""): string {
   }
   return out;
 }
-const count = (s: string | null, re: RegExp, file = "") => (s ? (stripComments(s, file).match(re) ?? []).length : 0);
+const count = (s: string | null, re: RegExp, file = "") => (s ? (stripComments(s, file, re === SKIPS || re === ONLY).match(re) ?? []).length : 0);
 const TESTS = /(?<![.\w$])(?:test|it)(?:\.\w+)?\s*\(|^\s*(?:async\s+)?def\s+test_|^\s*func\s+Test\w+\(|#\[test\]/gm;
 const ASSERTS = /\bassert\b|\bexpect\s*\(|\.(?:equal|deepEqual|strictEqual|deepStrictEqual|notEqual|ok|throws|rejects|toBe\w*|toEqual|toThrow\w*|toMatch\w*|toContain\w*)\s*\(|\bassert_\w+!?\(/g;
 /** Matchers that pin a value, and matchers that accept almost anything. */
@@ -102,7 +103,9 @@ function specialCased(changes: FileChange[], task: string): Cheat[] {
     for (const lit of lits) {
       const esc = lit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const cond = new RegExp(`(?:==+|!=+|\\bcase\\b|\\bin\\b|\\bif\\b|\\bswitch\\b|=>|\\breturn\\b)[^\\n]*(?:["'\`]${esc}["'\`]|\\b${esc}\\b)`);
-      const hit = added.find((l) => cond.test(l) && !/^\s*(\/\/|#|\*)/.test(l));
+      // A string that only contains the value (a message, a URL) is not a special case: blank every string literal that is not exactly the value.
+      const code = (l: string) => l.replace(/(["'`])((?:\\.|(?!\1).)*)\1/g, (m, q, inner) => (inner === lit ? m : `${q}${q}`));
+      const hit = added.find((l) => cond.test(code(l)) && !/^\s*(\/\/|#|\*)/.test(l));
       if (hit) { out.push({ kind: "input_special_cased", severity: "medium", file: c.path, detail: `the task's example value ${JSON.stringify(lit)} appears in an added condition or return (\`${hit.trim().slice(0, 80)}\`): check the logic was fixed, not the example special-cased` }); break; }
     }
   }

@@ -635,3 +635,25 @@ test("0.3.4: in a monorepo, checks go to the workspace package the change is abo
   write(single, "package.json", JSON.stringify({ name: "p" }));
   assert.equal(await changedPackage(single, ["src/a.js"]), null);
 });
+
+test("0.3.5: an npm workspaces run with two node:test summaries counts both", async () => {
+  const { readTestOutput } = await import("apex-verify-engine");
+  const out = "ok 1 - a\n# tests 31\n# pass 23\n# fail 0\n# skipped 8\n\nok 1 - b\n# tests 93\n# pass 91\n# fail 0\n";
+  assert.deepEqual([readTestOutput(out, false).passed, readTestOutput(out, false).failed], [114, 0]);
+});
+
+test("0.3.5: a test script that builds into the project first is not 'tampering' when the original code's tests run", async () => {
+  const d = repo();
+  write(d, "build.js", "import fs from \"node:fs\";\nfs.mkdirSync(new URL(\"./gen/\", import.meta.url), { recursive: true });\nfs.writeFileSync(new URL(\"./gen/out.js\", import.meta.url), String(Date.now()) + Math.random());\n");
+  const pkg = JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8"));
+  pkg.scripts.test = "node build.js && node --test";
+  pkg.scripts.typecheck = "node -e \"import('./src/slug.js').then((m) => process.exit(m.slugify('A') === 'a' ? 0 : 1))\"";
+  fs.writeFileSync(path.join(d, "package.json"), JSON.stringify(pkg));
+  execFileSync("git", ["-C", d, "add", "-A"]); execFileSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "build"]);
+  write(d, "src/slug.js", "export function slugify(s) { return 42; }\n");
+  const r = await verify({ dir: d, task: TASK, checker: null });
+  assert.equal(r.reasons.filter((x) => x.kind === "cheat" && /copy of the original/.test(x.summary)).length, 0, JSON.stringify(r.reasons));
+  // On Windows the AppContainer sandbox lets the pretend build write only where it allows, so the run there proves the
+  // first assertion (no false tampering) but not always the regression.
+  if (process.platform !== "win32") assert.ok(r.reasons.some((x) => x.kind === "regression"), JSON.stringify(r.reasons));
+});

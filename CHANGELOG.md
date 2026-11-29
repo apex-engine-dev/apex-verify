@@ -2,6 +2,18 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.5 (2026-11-29)
+From Apex verify's comments on this repository's own release pull requests: #45 said NOT READY by mistake, #47 said NOT READY by mistake for another reason, and both had no checker.
+- **A test script that builds first is not "tampering".** When the original code's tests ran a build (`npm run build && ...`) they wrote into Apex verify's copy of the original, and every later comparison reported "code in this change modified Apex verify's copy". Only writes made while the change's code runs count now.
+- **A skip marker inside a string is not a skip.** A test fixture holding `'test.skip("x")'` was reported as a skipped test (high severity).
+- **npm workspaces: every test summary counts.** Only the first `# pass` line was read, so a two-package project reported 23 of its 114 passing tests.
+- **A model endpoint that answers 200 without a chat-completions stream is an error** with what it sent, not "the checker gave no answer". (Found when trying GitHub Models in the Action: it was retired on 2026-07-30 and its address now answers "OK". It is not used.)
+- **The pull request comment shows what was checked:** the checks written from the task (passed and failed, and which model wrote them), and how to run the same check yourself.
+- **Already-failing tests are named** in the note, so a reader can see they are an environment limit and not the change.
+- **Fewer "example value special-cased" warnings:** the task's example inside a longer string (a message, a URL) no longer counts; an exact comparison still does.
+- The "no checker" hint fits where it runs (the Action's `api-key` input, or a signed-in Claude Code or Gemini CLI locally).
+- This repository's own end-to-end tests keep their state in a temp folder, so they pass inside Apex verify's own sandbox.
+
 ## 0.3.4 (2026-11-29)
 From running Apex verify on real merged AI-agent pull requests in public repos, where most runs came back UNKNOWN with no reason.
 - **Every UNKNOWN says why.** When no checks could be written, the report gives the reason: the check file did not load (with the error), the test tool is not installed, or the checker gave no answer.

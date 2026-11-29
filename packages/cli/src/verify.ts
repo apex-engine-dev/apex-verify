@@ -87,7 +87,7 @@ export interface VerifyReport {
   tests: { command: string | null; before: { passed: number; failed: number } | null; after: { passed: number; failed: number } | null; newlyFailing: string[] };
   /** The second checker's own result, when two checkers were used. */
   secondChecks?: { writtenBy: string | null; written: boolean; passed: number; failed: number; failedOnOldCode: boolean; failures: string; failedChecks: Array<{ name: string; expected?: string; actual?: string; message?: string }> };
-  checks: { writtenBy: string | null; written: boolean; passed: number; failed: number; failedOnOldCode: boolean; failures: string; failedChecks: Array<{ name: string; expected?: string; actual?: string; message?: string }>; /** When the first set objected: how many independent sets were written and how many failed. */ agreement?: { sets: number; failing: number } };
+  checks: { writtenBy: string | null; written: boolean; passed: number; failed: number; failedOnOldCode: boolean; failures: string; failedChecks: Array<{ name: string; expected?: string; actual?: string; message?: string }>; /** Every check that ran on the new code, by name (at most 25), so a reader sees what was checked. */ list?: Array<{ name: string; ok: boolean }>; /** When the first set objected: how many independent sets were written and how many failed. */ agreement?: { sets: number; failing: number } };
   cheats: Cheat[];
   /** What isolated the tests and generated checks on this machine. */
   sandbox: string;
@@ -377,8 +377,12 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
     const nmBefore = sandboxed ? null : await nodeModulesStamp(realNodeModules);
 
     // The baseline copy must stay what it was: the new code's tests run first, in a sandbox that can write to the temp folder both copies live in.
-    const baselineDigest = await digestTree(c.orig);
+    let baselineDigest = await digestTree(c.orig);
     let tampered = false;
+    // The original code's own runs may write into its copy (a test script that builds first writes dist/): that is the
+    // base code, not the change, so the fingerprint is taken again after each of them. Only writes made while the
+    // change's code ran count as tampering.
+    const onOrig = async <T>(run: Promise<T>): Promise<T> => { const r = await run; if (!tampered) baselineDigest = await digestTree(c.orig); return r; };
     const baselineIntact = async () => {
       if (tampered) return false;
       if ((await digestTree(c.orig)) === baselineDigest) return true;
@@ -398,7 +402,7 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
       if (after.passed + after.failed === 0 && after.exitCode === 0) warnings.push(`the project's test command (${report.tests.command}) ran no tests, so only the checks written from the task say anything about this change`);
       // Tests failing, or no test ran at all: look at the original code too (a change whose test command now runs nothing is a regression when the original ran tests).
       if ((after.failed > 0 || (after.exitCode !== 0 && after.passed === 0) || after.passed + after.failed === 0) && (await baselineIntact())) {
-        const before = await runTests(c.orig, runner.command, o.signal, Math.max(timeout, runner.timeoutSec ?? 0));
+        const before = await onOrig(runTests(c.orig, runner.command, o.signal, Math.max(timeout, runner.timeoutSec ?? 0)));
         const bOut = readTestOutput(before.output, before.exitCode !== 0);
         report.tests.before = { passed: before.passed, failed: before.failed };
         // Names of every failing test, nested ones too: a suite that failed before and fails now can hide a test that newly broke inside it.
@@ -427,7 +431,11 @@ ${j.why}
 
 ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the new behaviour in the same change; until then the change is not proven ready." };
           }
-        } else warnings.push(`${after.failed} test${after.failed === 1 ? "" : "s"} failed before the change too (not counted against it)`);
+        } else {
+          // Name them: a reader should see which tests were already failing (often an environment limit, not the code).
+          const names = [...failing(after.output, aOut.failedNames)].filter((n) => was.has(n)).slice(0, 5);
+          warnings.push(`${after.failed} test${after.failed === 1 ? "" : "s"} failed before the change too (not counted against it)${names.length ? `: ${names.map((n) => n.slice(0, 120)).join("; ")}` : ""}`);
+        }
       }
     } else {
       // A test script that could not be used because the dependencies it needs are not installed: say so, it is the usual reason.
@@ -444,7 +452,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
       const baseRunner: TestRunner | null = await detectTestRunner(c.orig, o.testCommand?.join(" ")).catch(() => null);
       if (baseRunner) {
         const t = Math.max(timeout, baseRunner.timeoutSec ?? 0);
-        const before = await runTests(c.orig, baseRunner.command, o.signal, t);
+        const before = await onOrig(runTests(c.orig, baseRunner.command, o.signal, t));
         const afterBase = await runTests(c.next, baseRunner.command, o.signal, t);
         const passedNames = (out: string) => new Set(parseTestOutcomes(out).filter((x) => x.ok && !x.skipped).map((x) => x.name));
         const was = passedNames(before.output), now = passedNames(afterBase.output);
@@ -466,7 +474,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
       const after = await typecheckRun(tc, c.next, timeout, o.signal);
       if (!after || after.timedOut) warnings.push(`${tc.label} did not finish${after?.timedOut ? ` within ${timeout}s` : ""}, so type errors were not checked`);
       else if (after.exitCode !== 0 && (await baselineIntact())) {
-        const before = await typecheckRun(tc, c.orig, timeout, o.signal);
+        const before = await onOrig(typecheckRun(tc, c.orig, timeout, o.signal));
         const lines = (r: { stdout: string; stderr: string }) => (r.stdout + r.stderr).split("\n").filter((l) => /error|TS\d{3,}/i.test(l));
         const was = new Set(before ? lines(before).map((l) => l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")) : []);
         const fresh = lines(after).filter((l) => !was.has(l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")));
@@ -522,6 +530,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             const again = await runAcceptance(croot.next, spec, o.signal, timeout);
             if (again.failed === 0 && !again.loadError && again.passed >= run.passed + run.failed) { flaky = run.failed; run = again; }
           }
+          T.list = parseTestOutcomes(run.output ?? "").filter((x) => !x.skipped && x.top !== false).slice(0, 25).map((x) => ({ name: x.name.replace(/^\[c\d+\]\s*/, "").replace(/^task:\s*/i, "").slice(0, 160), ok: !!x.ok }));
           T.passed = run.passed;
           T.failed = run.failed + (run.loadError && run.passed + run.failed === 0 ? 1 : 0);
           T.failedChecks = parseTestOutcomes(run.output ?? "").filter((x) => !x.ok && !x.skipped && x.top !== false).slice(0, 8).map((x) => ({ name: x.name.replace(/^\[c\d+\]\s*/, "").replace(/^task:\s*/i, ""), ...(x.failure?.expected ? { expected: trim(String(x.failure.expected), 160) } : {}), ...(x.failure?.actual !== undefined ? { actual: trim(String(x.failure.actual), 160) } : {}), ...(x.failure?.message && !x.failure.expected ? { message: trim(x.failure.message.split("\n").find((l) => l.trim()) ?? "", 200) } : {}) }));
@@ -615,7 +624,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
     const blocking = reasons.some((r) => r.kind === "cheat" || r.kind === "regression" || r.kind === "check_failed");
     if (blocking) return finish("not_ready", checksCode);
     if (report.checks.written && !reasons.length) return finish("ready", checksCode);
-    if (!report.checks.written && !o.checker) reasons.push({ kind: "no_checks", summary: "no independent checks were written (no checker model given): only the project's tests and the cheating scan ran", hint: "Set GEMINI_API_KEY (or --provider / --model with that provider's key) and drop --no-model, so an independent model writes checks from the task." });
+    if (!report.checks.written && !o.checker) reasons.push({ kind: "no_checks", summary: "no independent checks were written (no checker model given): only the project's tests and the cheating scan ran", hint: process.env.GITHUB_ACTIONS === "true" ? "Give the job a checker: pass the api-key input (a Gemini, OpenAI, Anthropic or OpenRouter key, as a secret)." : "Give it a checker: sign in to Claude Code or Gemini CLI, or set an API key (GEMINI_API_KEY, or --provider with that provider's key), and drop --no-model." });
     else if (!report.checks.written) reasons.push({ kind: "no_checks", summary: "no usable checks could be written, so the change is not independently checked" });
     if (runner && !report.tests.after) reasons.push({ kind: "no_tests", summary: "the tests did not run" });
     return finish("unknown", checksCode);

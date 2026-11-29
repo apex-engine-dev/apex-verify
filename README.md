@@ -23,14 +23,14 @@
 **See it catch a wrong change** (5 seconds, no key, no project):
 
 ```sh
-npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.4/apex-verify-0.3.4.tgz verify --demo
+npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.5/apex-verify-0.3.5.tgz verify --demo
 ```
 
 **Check the change an AI just made in your project** (Node 20+ and git):
 
 ```sh
 cd your-project
-npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.4/apex-verify-0.3.4.tgz verify "what you asked the AI to do"
+npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.5/apex-verify-0.3.5.tgz verify "what you asked the AI to do"
 ```
 
 **No API key needed.** If you have **Claude Code** or **Gemini CLI** signed in, Apex verify uses it to write the checks, on the subscription you already have. With a key, it calls the API directly (Gemini by default; OpenAI, Anthropic, OpenRouter or any OpenAI-compatible endpoint with `--provider` / `--base-url`). It changes nothing in your project and exits `0` ready, `1` not ready, `3` unknown.

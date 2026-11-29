@@ -37,7 +37,10 @@ before(async () => {
 });
 after(() => { server.close(); });
 
-const env = () => ({ ...process.env, APEX_CACHE_DIR: cache, FAKE_KEY: "k", APEX_BASE_URL: base, APEX_API_KEY_ENV: "FAKE_KEY", APEX_CHECKER_MODEL: "fake" });
+// Each run keeps its own state folder (the stop hook's block counter): the real ~/.apex-verify is not writable inside
+// Apex verify's own test sandbox, where this suite also runs when the repository verifies itself.
+const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), "apex-e2e-state-"));
+const env = () => ({ ...process.env, APEX_STATE_DIR: stateRoot, APEX_CACHE_DIR: cache, FAKE_KEY: "k", APEX_BASE_URL: base, APEX_API_KEY_ENV: "FAKE_KEY", APEX_CHECKER_MODEL: "fake" });
 async function cli(args: string[], cwd: string, extraEnv: Record<string, string> = {}): Promise<{ code: number; out: string; err: string }> {
   try { const r = await run(process.execPath, [MAIN, ...args], { cwd, env: { ...env(), ...extraEnv } }); return { code: 0, out: r.stdout, err: r.stderr }; }
   catch (e: any) { return { code: e.code ?? 1, out: e.stdout ?? "", err: e.stderr ?? "" }; }

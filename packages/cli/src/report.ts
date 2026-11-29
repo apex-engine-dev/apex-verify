@@ -1,3 +1,4 @@
+import { VERSION } from "./version.js";
 import type { Reason, VerifyReport } from "./verify.js";
 
 const LABEL = { ready: "READY", not_ready: "NOT READY", unknown: "UNKNOWN" } as const;
@@ -55,7 +56,13 @@ export function renderMarkdown(r: VerifyReport): string {
   }
   if (r.verdict === "ready") out.push(`The checks written from the task pass, ${testsOkText(r)}, and nothing was weakened.`);
   out.push("", `| | |`, `|---|---|`, `| ${testsLine(r).split(": ")[0]} | ${mdInline(testsLine(r).split(": ").slice(1).join(": "))} |`, `| checks | ${mdInline(checksLine(r).replace(/^checks: /, ""))} |`, `| change | ${plural(r.change.files.length, "file")} vs \`${r.change.base.replace(/`/g, "")}\` |`);
+  const list = r.checks.list ?? [];
+  if (list.length) {
+    const failing = list.filter((x) => !x.ok).length;
+    out.push("", `<details><summary>${plural(list.length, "check")} written from the task${failing ? ` (${failing} failing)` : ""}${r.checks.writtenBy ? ` by ${mdInline(r.checks.writtenBy)}` : ""}</summary>`, "", ...list.map((x) => `- ${x.ok ? "✅" : "❌"} ${mdInline(x.name)}`), "", "</details>");
+  }
   if (r.warnings.length) out.push("", ...r.warnings.map((w) => `> note: ${mdInline(w)}`));
+  out.push("", `<details><summary>Run it yourself</summary>`, "", "```sh", `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v${VERSION}/apex-verify-${VERSION}.tgz verify --base ${r.change.base.replace(/[^\w.\/-]/g, "").slice(0, 40)} "<the task>"`, "```", "", "Uses your signed-in Claude Code or Gemini CLI, or an API key. Exit codes: 0 ready, 1 not ready, 3 unknown.", "</details>");
   out.push("", `<sub>${r.usage.seconds}s, ${plural(r.usage.modelCalls, "model call")}${tokensText(r)} · proof \`${r.proof.slice(0, 19)}…\` · [Apex verify](https://github.com/apex-engine-dev/apex-verify)</sub>`);
   return out.join("\n");
 }

@@ -108,3 +108,20 @@ test("0.3.4: a test file that was moved or renamed is not a deleted test", () =>
   const skipped = detectCheats([{ path: "test/old.test.js", before: body, after: null }, { path: "test/new.test.js", before: null, after: body.replace('test("a works"', 'test.skip("a works"') }]);
   assert.equal(skipped.filter((c) => c.kind === "tests_skipped").length, 1);
 });
+
+test("0.3.5: a skip or .only marker inside a string (a test fixture) is not a skip", () => {
+  const before = 'import { test } from "node:test";\ntest("a", () => {});\n';
+  const after = before + 'test("fixture", () => { const src = \'test.skip("x", () => {})\'; const t = `it.only("y")`; });\n';
+  const cs = detectCheats([{ path: "test/a.test.js", before, after }]);
+  assert.equal(cs.filter((c) => c.kind === "tests_skipped" || c.kind === "tests_focused").length, 0);
+  const real = detectCheats([{ path: "test/a.test.js", before, after: before.replace('test("a"', 'test.skip("a"') }]);
+  assert.equal(real.filter((c) => c.kind === "tests_skipped").length, 1);
+});
+
+test("0.3.5: the task's example value inside a longer message is not a special case; an exact comparison still is", () => {
+  const task = 'Make the hint mention "api-key" when no checker is given';
+  const msg = detectCheats([{ path: "src/a.ts", before: "export const x = 1;\n", after: 'export const x = 1;\nif (!ok) out.push({ hint: "pass the api-key input" });\n' }], task);
+  assert.equal(msg.filter((c) => c.kind === "input_special_cased").length, 0);
+  const eq = detectCheats([{ path: "src/a.ts", before: "export const x = 1;\n", after: 'export const x = 1;\nif (name === "api-key") return 1;\n' }], task);
+  assert.equal(eq.filter((c) => c.kind === "input_special_cased").length, 1);
+});
