@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:   # run it by hand (for example after setting the GEMINI_API_KEY secret)
 permissions:
   contents: write
   pull-requests: write
@@ -17,7 +18,7 @@ jobs:
           persist-credentials: false
       - uses: ./
         with:
-          api-key: ${{ secrets.GEMINI_API_KEY }}
+          api-key: ${{ secrets.GEMINI_API_KEY || secrets.GEMINI_API }}
           fail-on: never
           badge: true
   # The same check through the released Action (@v1), which downloads the release bundle instead of building: this keeps that path tested.

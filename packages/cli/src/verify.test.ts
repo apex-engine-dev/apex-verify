@@ -657,3 +657,9 @@ test("0.3.5: a test script that builds into the project first is not 'tampering'
   // first assertion (no false tampering) but not always the regression.
   if (process.platform !== "win32") assert.ok(r.reasons.some((x) => x.kind === "regression"), JSON.stringify(r.reasons));
 });
+
+test("0.3.6: a check run that fails only because it cannot download dependencies is a setup error", async () => {
+  const { missingTool } = await import("apex-verify-engine");
+  assert.match(missingTool('go: github.com/x/y@v1.2.3: Get "https://proxy.golang.org/github.com/x/y/@v/v1.2.3.zip": dial tcp: lookup proxy.golang.org: no such host') ?? "", /no network/);
+  assert.match(missingTool("npm error code ENOTFOUND") ?? "", /no network/);
+});
