@@ -4,7 +4,7 @@ Apex verify does not replace your agent. It checks what the agent changed. Pick 
 
 | Where | How | Can it stop the agent from saying "done"? |
 |---|---|---|
-| **Any terminal** | `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/latest/download/apex-verify.tgz verify "what the change should do"` | You read the verdict. Exit code 0 ready, 1 not ready, 3 unknown. |
+| **Any terminal** | `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.4/apex-verify-0.3.4.tgz verify "what the change should do"` | You read the verdict. Exit code 0 ready, 1 not ready, 3 unknown. |
 | **Claude Code** | the Apex verify plugin (below): a Stop hook, a skill and an MCP tool | **Yes.** The hook hands the reasons back and Claude keeps working. |
 | **Codex CLI** | a Stop hook and/or the MCP tool (below) | **Yes**, same mechanism. |
 | **Gemini CLI** | an `AfterAgent` hook and/or the MCP tool | **Yes**, tested in a real session (below). |
@@ -51,7 +51,7 @@ Codex documents the same Stop hook contract (`decision: block` plus `reason`; `s
 { "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.4/apex-verify.tgz verify --hook", "timeout": 300 } ] } ] } }
 ```
 
-MCP tool: `codex mcp add apex -- npx --yes https://github.com/apex-engine-dev/apex-verify/releases/latest/download/apex-verify.tgz verify --mcp`
+MCP tool: `codex mcp add apex -- npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.4/apex-verify-0.3.4.tgz verify --mcp`
 
 ## Gemini CLI
 
@@ -77,7 +77,7 @@ Cursor sends `workspace_roots`, `conversation_id` and `status` (not `cwd`) and c
 ## Any MCP client (Cursor, Gemini CLI, Claude Desktop, ...)
 
 ```json
-{ "mcpServers": { "apex": { "command": "npx", "args": ["--yes", "https://github.com/apex-engine-dev/apex-verify/releases/latest/download/apex-verify.tgz", "verify", "--mcp"] } } }
+{ "mcpServers": { "apex": { "command": "npx", "args": ["--yes", "https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.4/apex-verify-0.3.4.tgz", "verify", "--mcp"] } } }
 ```
 
 The tool is `verify_change(task, dir?, base?)`. Add a line to your `AGENTS.md` / `CLAUDE.md` so the agent uses it: *"Before you say a task is done, call verify_change with the user's request. Never claim success on NOT READY or UNKNOWN."* (A rule file only asks; the Stop hook enforces.)

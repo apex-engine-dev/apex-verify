@@ -6,8 +6,8 @@ How Apex verify is versioned, how a change gets into a release, and what each ve
 
 | You use | You get | Updates |
 |---|---|---|
-| `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/latest/download/apex-verify.tgz` | the latest release | every run |
-| `https://github.com/apex-engine-dev/apex-verify/releases/download/vX.Y.Z/apex-verify-X.Y.Z.tgz` | exactly that version | never |
+| `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/vX.Y.Z/apex-verify-X.Y.Z.tgz` (what the README shows, for the current release) | exactly that version | never: change the version to upgrade |
+| `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/latest/download/apex-verify.tgz` | the release that was latest the **first** time you ran it | not reliably: npx caches by URL, so this keeps running the copy it saw first (we saw a machine still on 0.2.5). Avoid it, or clear `~/.npm/_npx` |
 | GitHub Action `apex-engine-dev/apex-verify@v1` | the latest release of major version 1 | when `v1` is moved, right after a release is published |
 | GitHub Action `apex-engine-dev/apex-verify@vX.Y.Z` | exactly that version | never |
 | Claude Code plugin | the version pinned in the plugin | when you update the plugin |
@@ -25,7 +25,7 @@ Apex verify is before 1.0, so:
 
 1. **A pull request** with a test for the change. CI runs on Linux (with the bubblewrap sandbox), macOS, Windows (AppContainer sandbox), the supported test frameworks, the packed bundle, the container recipe, and a benchmark smoke test. Commits are signed off (DCO).
 2. **Verdict changes are measured or labelled.** A change to how checks are written or judged is either rerun on the benchmark ([benchmark/](../benchmark)), with the numbers in the release notes, or the notes say plainly that it was not rerun.
-3. **Release:** the version is set in every place that names it, the pull request is merged, the commit is tagged `vX.Y.Z`, and the release is published from GitHub (which also updates the Marketplace listing). A workflow attaches `apex-verify-X.Y.Z.tgz` and `apex-verify.tgz`. Only after both exist is `v1` moved to the new tag, so `@v1` never points at a version without a bundle.
+3. **Release:** the version is set in every place that names it (including the versioned download URLs in the README and docs), the pull request is merged, the commit is tagged `vX.Y.Z`, and the release is published from GitHub (which also updates the Marketplace listing). A workflow attaches `apex-verify-X.Y.Z.tgz` and `apex-verify.tgz`. Only after both exist is `v1` moved to the new tag, so `@v1` never points at a version without a bundle.
 4. **Corrections stay visible.** When a published number turns out wrong, the release notes say so and the README keeps the withdrawn row with the correction (see 0.2.4).
 5. **Security fixes** are reported privately ([SECURITY.md](../SECURITY.md)), fixed, released, and then described in the notes.
 

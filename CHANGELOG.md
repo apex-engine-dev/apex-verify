@@ -11,6 +11,7 @@ From running Apex verify on real merged AI-agent pull requests in public repos, 
 - **Moved or renamed test files** are no longer reported as deleted tests (a false NOT READY); skips added on the way still count.
 - **Stop hook:** stops after `APEX_HOOK_BUDGET_SEC` (default 270) with UNKNOWN instead of being killed with no verdict; "yes, go ahead" is no longer taken as the task.
 - **MCP:** `verify_change` takes `no_model: true`; `APEX_NO_MODEL=1` is documented.
+- **Docs use a versioned download URL.** `npx` caches a URL, so the old `releases/latest/download/apex-verify.tgz` command kept running whatever version it first downloaded (we found a machine still on 0.2.5). The README and docs now name the exact version.
 - **No sandbox is said out loud.** Without one, the report warns that the tests and model-written checks ran with your user's full access.
 - **Windows:** a project's `.venv\Scripts\python.exe` is used, and `python` is the default there.
 - The report's hint now says `--format json` (there is no `--json` flag).
