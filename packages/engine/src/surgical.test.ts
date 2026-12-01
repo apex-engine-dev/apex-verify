@@ -67,10 +67,14 @@ test("setupOnly: setup failures with no assertion are setup errors; a real asser
   assert.equal(setupOnly("not ok 1 - adds\n  AssertionError: 1 == 2\n"), null);
 });
 
-test("node:test spec reporter output gives test names and outcomes, without the repeated failure summary", async () => {
+test("node:test spec reporter output gives test names, outcomes and the reasons from its failure summary", async () => {
   const { parseTestOutcomes } = await import("./check-results.js");
-  const out = "▶ slug\n  ✔ keeps digits (0.4ms)\n  ✖ agent's new test (0.2ms)\n    AssertionError: 1 == 2\n✖ slug (1.1ms)\nℹ tests 2\n\n✖ failing tests:\n\n✖ agent's new test (0.2ms)\n";
+  const out = "▶ slug\n  ✔ keeps digits (0.4ms)\n  ✖ rejects unknown units (0.2ms)\n✖ slug (1.1ms)\n✖ equal (0.1ms)\nℹ tests 3\n\n✖ failing tests:\n\ntest at t.mjs:2:1\n✖ rejects unknown units (0.2ms)\n  AssertionError [ERR_ASSERTION]: Missing expected exception.\n      at TestContext.<anonymous> (t.mjs:2:46) {\n    actual: undefined,\n    expected: undefined,\n  }\n\ntest at t.mjs:3:1\n✖ equal (0.1ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  1 !== 2\n  \n      at TestContext.<anonymous> (t.mjs:3:1) {\n    actual: 1,\n    expected: 2,\n  }\n";
   const r = parseTestOutcomes(out);
-  assert.deepEqual(r.map((t) => [t.name, t.ok, t.top]), [["keeps digits", true, false], ["agent's new test", false, false], ["slug", false, true]]);
-  assert.match(String(r[1]!.failure?.message), /AssertionError/);
+  assert.deepEqual(r.map((t) => [t.name, t.ok, t.top]), [["keeps digits", true, false], ["rejects unknown units", false, false], ["slug", false, true], ["equal", false, true]]);
+  assert.equal(r[1]!.failure?.message, "Missing expected exception.");
+  assert.equal(r[1]!.failure?.expected, undefined);
+  assert.match(String(r[3]!.failure?.message), /1 !== 2/);
+  assert.equal(r[3]!.failure?.expected, "2");
+  assert.equal(r[3]!.failure?.actual, "1");
 });

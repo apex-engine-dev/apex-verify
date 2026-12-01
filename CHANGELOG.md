@@ -2,6 +2,11 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.9 (2026-12-01)
+From the first end-to-end run of the GitHub Action on a fresh repository ([apex-verify-demo](https://github.com/apex-engine-dev/apex-verify-demo): a wrong change got NOT READY, a right one READY, under a minute each).
+- **The pull request comment shows why a check failed** when node:test prints its spec format: the reasons (for example "Missing expected exception", or expected and actual) are read from its failure summary. The demo comment showed another check's name where the reason belongs.
+- **`working-directory` input for the Action**: check one package of a monorepo.
+
 ## 0.3.8 (2026-12-01)
 From Apex verify's own comment on the 0.3.7 release pull request, which said a brand-new test "passed before".
 - **Test names from node:test's spec reporter** (`✔ name (1.2ms)`), the format Node prints where its output is not TAP (seen in GitHub Actions). Only counts were read from it, so the list of tests that ran before was empty and a test the change itself adds was reported as one that "passed before now fails". The same test-only verdicts on all 200 benchmark changes as 0.3.7.

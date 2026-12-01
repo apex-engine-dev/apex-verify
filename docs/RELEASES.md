@@ -37,6 +37,7 @@ Found a version that made things worse? [Open an issue](https://github.com/apex-
 
 | Version | Date | Headline | Verdicts |
 |---|---|---|---|
+| [0.3.9](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.9) | 2026-12-01 | The comment shows why a check failed (node:test spec format); Action `working-directory` input | yes: the demo PRs show the reasons |
 | [0.3.8](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.8) | 2026-12-01 | Test names from node:test's spec reporter: a new test is no longer reported as one that passed before | yes: same tests-only verdicts on all 200 benchmark changes |
 | [0.3.7](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.7) | 2026-12-01 | File checks for docs/config changes; C, C++ and C# checks; monorepo package tests; dependencies before the sandbox; fewer false alarms | yes: 107 of 107 wrong changes caught (was 106); verdict on 60% of real agent PRs (was 43%) |
 | [0.3.6](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.6) | 2026-11-29 | Checks go to the project's own test folder; unloadable check files are load errors; sandbox network errors are setup errors | yes: fewer false NOT READY and false 'check looks wrong' |

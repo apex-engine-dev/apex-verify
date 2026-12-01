@@ -14,10 +14,12 @@
 <p align="center"><img src="docs/assets/catch.gif" alt="A real AI change to the cookie library: npm test passes 37 of 37; apex verify, with no API key, says NOT READY because double-quoted cookie values the task allows now throw" width="820"></p>
 <p align="center"><sub>A real AI change to a real library: all 37 tests pass, and Apex verify finds the bug in 6 seconds.</sub></p>
 
+<p align="center"><b>See it on real pull requests:</b> <a href="https://github.com/apex-engine-dev/apex-verify-demo/pull/1">a wrong AI change → ❌ NOT READY</a> · <a href="https://github.com/apex-engine-dev/apex-verify-demo/pull/2">a right one → ✅ READY</a><br><sub>Same task, both pass the project's tests, under a minute each, with the 11-line workflow below.</sub></p>
+
 **Try it in 5 seconds** (no key, no project):
 
 ```sh
-npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.8/apex-verify-0.3.8.tgz verify --demo
+npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.9/apex-verify-0.3.9.tgz verify --demo
 ```
 
 ## The proof
@@ -36,7 +38,7 @@ npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.
 
 ```sh
 cd your-project
-npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.8/apex-verify-0.3.8.tgz verify "what you asked the AI to do"
+npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.9/apex-verify-0.3.9.tgz verify "what you asked the AI to do"
 ```
 
 - **No key:** uses your signed-in **Claude Code** or **Gemini CLI**. Or any API key.
@@ -94,7 +96,7 @@ jobs:
           api-key: ${{ secrets.GEMINI_API_KEY }}
 ```
 
-The task is the pull request's title and description. It fails the job on `not ready` (or when it could not run). Real output on the demo change:
+The task is the pull request's title and description. In a monorepo, set `working-directory: packages/api` to check one package. It fails the job on `not ready` (or when it could not run). Real output on the demo change:
 
 > ### ❌ Apex verify: **NOT READY**
 > - **2 checks written from the task fail on the new code**

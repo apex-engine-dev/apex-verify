@@ -53,6 +53,10 @@ inputs:
     description: Refuse to run the change's code and the model-written checks without a test sandbox (on Linux the Action installs bubblewrap for it). "false" allows an unsandboxed run, which lets code in the pull request read anything the job can.
     required: false
     default: "true"
+  working-directory:
+    description: The project folder to check, relative to the repository root (for a monorepo package, for example "packages/api"). The default is the repository root.
+    required: false
+    default: "."
   install:
     description: Install the project's JavaScript dependencies first when node_modules is missing (from the lockfile, with install scripts off), so its tests can run. "false" skips it.
     required: false
@@ -151,6 +155,7 @@ runs:
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         REQUIRE_SANDBOX: ${{ inputs.require-sandbox }}
         INSTALL: ${{ inputs.install }}
+        INPUT_WORKDIR: ${{ inputs.working-directory }}
         # No GitHub token in this step: it runs the pull request's code. Commenting and the badge happen in the next step.
       run: |
         set +e   # GitHub starts steps with -e; the exit code is handled below
@@ -165,7 +170,9 @@ runs:
         if ! git -C "$GITHUB_WORKSPACE" rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
           git -C "$GITHUB_WORKSPACE" fetch --no-tags --quiet --deepen=50 origin 2>/dev/null || git -C "$GITHUB_WORKSPACE" fetch --no-tags --quiet origin "$BASE" 2>/dev/null || true
         fi
-        ARGS=(verify --task "$TASK" --dir "$GITHUB_WORKSPACE" --base "$BASE" --quiet --format text --markdown-out "$OUT/report.md" --sarif-out "$OUT/report.sarif" --json-out "$OUT/report.json" --badge-out "$OUT/badge.json")
+        DIR="$GITHUB_WORKSPACE/${INPUT_WORKDIR:-.}"
+        if [ ! -d "$DIR" ]; then echo "::error title=Apex verify::working-directory '$INPUT_WORKDIR' is not a folder in the repository."; exit 2; fi
+        ARGS=(verify --task "$TASK" --dir "$DIR" --base "$BASE" --quiet --format text --markdown-out "$OUT/report.md" --sarif-out "$OUT/report.sarif" --json-out "$OUT/report.json" --badge-out "$OUT/badge.json")
         [ -n "$INPUT_TEST" ] && ARGS+=(--test "$INPUT_TEST")
         if [ -n "$INPUT_BASE_URL" ]; then ARGS+=(--base-url "$INPUT_BASE_URL" --model "$INPUT_MODEL" --api-key-env APEX_CHECKER_KEY)
         else ARGS+=(--provider "$INPUT_PROVIDER" --model "$INPUT_MODEL" --api-key-env APEX_CHECKER_KEY); fi

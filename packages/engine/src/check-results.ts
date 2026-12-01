@@ -52,18 +52,34 @@ export function parseTestOutcomes(output: string): TestOutcome[] {
   }
   if (out.length) return out;
   // node:test's spec reporter ("✔ name (1.2ms)", "✖ name (3ms)"), the default where its output is not TAP (seen in
-  // GitHub Actions on Node 22): without names, a test the change adds looked like one that "passed before".
+  // GitHub Actions on Node 22): without names, a test the change adds looked like one that "passed before". The
+  // reasons are only in the "✖ failing tests:" summary at the end, under each failing test's line.
+  const sum = lines.findIndex((l) => /^\s*✖ failing tests:/.test(l));
+  const head = sum >= 0 ? lines.slice(0, sum) : lines;
+  const reasons = new Map<string, CheckFailure>();
+  if (sum >= 0) {
+    for (let i = sum + 1; i < lines.length; i++) {
+      const m = /^\s*✖\s+(.+?)\s+\(\d[\d.]*m?s\)\s*$/.exec(lines[i]!);
+      if (!m) continue;
+      const body: string[] = [];
+      for (let k = i + 1; k < lines.length && !/^\s*(✖ .+\(\d|test at )/.test(lines[k]!); k++) body.push(lines[k]!);
+      const stack = body.findIndex((l) => /^\s+at /.test(l));
+      const msgLines = body.slice(0, stack < 0 ? body.length : stack).map((l) => l.trim()).filter((l) => l && !/^[{}]$/.test(l));
+      const field = (k: string) => { const f = body.map((l) => new RegExp(`^\\s*${k}: (.+?),?$`).exec(l)).find(Boolean); return f && f[1] !== "undefined" ? f[1]!.replace(/^'(.*)'$/, "$1") : undefined; };
+      const message = msgLines.join(" ").replace(/^AssertionError \[ERR_ASSERTION\]:\s*/, "").slice(0, 400) || "failed";
+      const expected = field("expected"), actual = field("actual");
+      reasons.set(m[1]!.trim(), { message, ...(expected !== undefined ? { expected } : {}), ...(actual !== undefined ? { actual } : {}) });
+    }
+  }
   const seen = new Set<string>();
-  for (let i = 0; i < lines.length; i++) {
-    if (/^\s*✖ failing tests:/.test(lines[i]!)) break; // the summary repeats the failures
-    const m = /^(\s*)(✔|✖|﹣)\s+(.+?)\s+\(\d[\d.]*m?s\)(?:\s+#\s*(SKIP|TODO).*)?\s*$/.exec(lines[i]!);
+  for (const line of head) {
+    const m = /^(\s*)(✔|✖|﹣)\s+(.+?)\s+\(\d[\d.]*m?s\)(?:\s+#\s*(SKIP|TODO).*)?\s*$/.exec(line);
     if (!m) continue;
     const name = m[3]!.trim(), key = `${m[1]!.length}:${name}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const ok = m[2] !== "✖", skipped = m[2] === "﹣" || !!m[4];
-    const msg = ok ? "" : (lines.slice(i + 1, i + 6).map((l) => l.trim()).find((l) => l && !/^at /.test(l)) ?? "failed");
-    out.push({ name, ok: ok || skipped, top: m[1]!.length === 0, ...(skipped ? { skipped: true } : {}), ...(ok || skipped ? {} : { failure: { message: msg } }) });
+    out.push({ name, ok: ok || skipped, top: m[1]!.length === 0, ...(skipped ? { skipped: true } : {}), ...(ok || skipped ? {} : { failure: reasons.get(name) ?? { message: "failed" } }) });
   }
   return out;
 }
