@@ -556,7 +556,13 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
         const newFailing = seenBefore.size ? afterOutcomes.filter((t) => !t.ok && !t.skipped && !seenBefore.has(t.name)).map((t) => t.name) : [];
         const onlySubtests = (n: string) => {
           const lines = after.output.split("\n"), i = lines.findIndex((l) => /^\s*not ok \d+ - /.test(l) && l.replace(/^\s*not ok \d+ - /, "").trim() === n);
-          return i >= 0 && /subtests? failed|subtestsFailed/i.test(lines.slice(i, i + 8).join("\n"));
+          if (i >= 0) return /subtests? failed|subtestsFailed/i.test(lines.slice(i, i + 8).join("\n"));
+          // node:test's spec reporter: a suite line "✖ name (3ms)" follows its own indented results; it fails only
+          // through them when one of those is a failing, indented "✖" line.
+          const j = lines.findIndex((l) => new RegExp(`^✖ ${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(\\d`).test(l));
+          if (j < 0) return false;
+          for (let k = j - 1; k >= 0 && /^\s/.test(lines[k]!); k--) if (/^\s+✖ /.test(lines[k]!)) return true;
+          return false;
         };
         const fresh = [...failing(after.output, aOut.failedNames)].filter((n) => !was.has(n) && (!seenBefore.size || seenBefore.has(n)) && !(newFailing.length && onlySubtests(n)));
         report.tests.newlyFailing = fresh;

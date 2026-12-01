@@ -50,6 +50,21 @@ export function parseTestOutcomes(output: string): TestOutcome[] {
       out.push({ name: py[2], ok, top: true, ...(ok ? {} : { failure: { message: message || py[1].toLowerCase(), ...(cmp ? { actual: cmp[1], expected: cmp[2] } : {}) } }) });
     }
   }
+  if (out.length) return out;
+  // node:test's spec reporter ("✔ name (1.2ms)", "✖ name (3ms)"), the default where its output is not TAP (seen in
+  // GitHub Actions on Node 22): without names, a test the change adds looked like one that "passed before".
+  const seen = new Set<string>();
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*✖ failing tests:/.test(lines[i]!)) break; // the summary repeats the failures
+    const m = /^(\s*)(✔|✖|﹣)\s+(.+?)\s+\(\d[\d.]*m?s\)(?:\s+#\s*(SKIP|TODO).*)?\s*$/.exec(lines[i]!);
+    if (!m) continue;
+    const name = m[3]!.trim(), key = `${m[1]!.length}:${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const ok = m[2] !== "✖", skipped = m[2] === "﹣" || !!m[4];
+    const msg = ok ? "" : (lines.slice(i + 1, i + 6).map((l) => l.trim()).find((l) => l && !/^at /.test(l)) ?? "failed");
+    out.push({ name, ok: ok || skipped, top: m[1]!.length === 0, ...(skipped ? { skipped: true } : {}), ...(ok || skipped ? {} : { failure: { message: msg } }) });
+  }
   return out;
 }
 

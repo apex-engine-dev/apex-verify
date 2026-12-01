@@ -66,3 +66,11 @@ test("setupOnly: setup failures with no assertion are setup errors; a real asser
   assert.equal(setupOnly("not ok 1 - x\n  expected: 2\n  actual: 1\n  ENOENT somewhere\n"), null);
   assert.equal(setupOnly("not ok 1 - adds\n  AssertionError: 1 == 2\n"), null);
 });
+
+test("node:test spec reporter output gives test names and outcomes, without the repeated failure summary", async () => {
+  const { parseTestOutcomes } = await import("./check-results.js");
+  const out = "▶ slug\n  ✔ keeps digits (0.4ms)\n  ✖ agent's new test (0.2ms)\n    AssertionError: 1 == 2\n✖ slug (1.1ms)\nℹ tests 2\n\n✖ failing tests:\n\n✖ agent's new test (0.2ms)\n";
+  const r = parseTestOutcomes(out);
+  assert.deepEqual(r.map((t) => [t.name, t.ok, t.top]), [["keeps digits", true, false], ["agent's new test", false, false], ["slug", false, true]]);
+  assert.match(String(r[1]!.failure?.message), /AssertionError/);
+});

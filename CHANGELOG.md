@@ -2,6 +2,11 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.8 (2026-12-01)
+From Apex verify's own comment on the 0.3.7 release pull request, which said a brand-new test "passed before".
+- **Test names from node:test's spec reporter** (`✔ name (1.2ms)`), the format Node prints where its output is not TAP (seen in GitHub Actions). Only counts were read from it, so the list of tests that ran before was empty and a test the change itself adds was reported as one that "passed before now fails". The same test-only verdicts on all 200 benchmark changes as 0.3.7.
+- A suite that fails only because a new test inside it fails is recognised in the spec format too.
+
 ## 0.3.7 (2026-12-01)
 From a field study of 97 real merged AI-agent pull requests: 44 of 77 runnable ones came back UNKNOWN, and every cause was traced.
 

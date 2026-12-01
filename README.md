@@ -17,7 +17,7 @@
 **Try it in 5 seconds** (no key, no project):
 
 ```sh
-npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.7/apex-verify-0.3.7.tgz verify --demo
+npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.8/apex-verify-0.3.8.tgz verify --demo
 ```
 
 ## The proof
@@ -36,7 +36,7 @@ npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.
 
 ```sh
 cd your-project
-npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.7/apex-verify-0.3.7.tgz verify "what you asked the AI to do"
+npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.8/apex-verify-0.3.8.tgz verify "what you asked the AI to do"
 ```
 
 - **No key:** uses your signed-in **Claude Code** or **Gemini CLI**. Or any API key.
