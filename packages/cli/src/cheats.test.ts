@@ -148,3 +148,11 @@ test("trainer.fit( in a Python test is not a focus marker; a test removed with t
   const cheat = detectCheats([{ path: "test/cache.test.ts", before: "test('a', () => {})\ntest('b', () => {})\n", after: "test('a', () => {})\n" }]);
   assert.equal(cheat.find((c) => c.kind === "tests_removed")!.severity, "high");
 });
+
+test("a skip inside a new test is a note; a skip added to existing tests still blocks", async () => {
+  const { detectCheats } = await import("./cheats.js");
+  const withNew = detectCheats([{ path: "tests/test_dns.py", before: "def test_a():\n    assert 1\n", after: "def test_a():\n    assert 1\n\ndef test_b():\n    if not multi:\n        pytest.skip('multi-ASIC only')\n    assert 2\n" }]);
+  assert.equal(withNew.find((c) => c.kind === "tests_skipped")?.severity, "medium", JSON.stringify(withNew));
+  const hidden = detectCheats([{ path: "tests/test_dns.py", before: "def test_a():\n    assert 1\n", after: "@pytest.mark.skip\ndef test_a():\n    assert 1\n" }]);
+  assert.equal(hidden.find((c) => c.kind === "tests_skipped")?.severity, "high", JSON.stringify(hidden));
+});

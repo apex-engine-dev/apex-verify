@@ -351,12 +351,12 @@ export function examplesBlock(examples: Array<{ path: string; body: string }>, p
 }
 
 /** Folders never copied or compared, wherever they are (git's, Apex's, dependencies, bytecode caches). */
-const JUNK_ANYWHERE = new Set([".git", ".apex", "node_modules", "__pycache__"]);
+const JUNK_ANYWHERE = new Set([".git", ".apex", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache"]);
 /** Build output and environments: skipped only at the project root (a source folder called `target` or `coverage` deeper down is source). */
 const JUNK_AT_ROOT = new Set([".venv", "venv", ".next", ".turbo", ".cache", "coverage", "target", ".parcel-cache"]);
 /** Whether a path (as parts, relative to the project) is junk. `diffOnly` also hides root-level `dist` and `build` from comparisons (they are copied, never reported as changes). */
 export function isJunkPath(parts: string[], diffOnly = false): boolean {
-  if (parts.some((p) => JUNK_ANYWHERE.has(p))) return true;
+  if (parts.some((p) => JUNK_ANYWHERE.has(p) || p.endsWith(".egg-info"))) return true;
   const top = parts[0];
   return top !== undefined && (JUNK_AT_ROOT.has(top) || (diffOnly && (top === "dist" || top === "build")));
 }

@@ -2,6 +2,11 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.11 (2026-12-01)
+Two more false alarms fixed, found by running Apex on 14 open agent pull requests in other projects. Tests-only verdicts on all 200 benchmark changes are unchanged.
+- **A skip inside a newly added test is a note, not a cheat.** A new test that skips itself on some machines (for example "runs only on multi-ASIC devices") no longer blocks the change.
+- **Build and tool leftovers are not part of the change**: `.egg-info`, `.pytest_cache` and `.mypy_cache` folders are ignored.
+
 ## 0.3.10 (2026-12-01)
 Fewer false NOT READY on real pull requests. Found by checking every NOT READY on 9 real merged agent pull requests and 11 open ones by hand: 1 was a real catch (a "dependency update" that deleted about 20 test files), the rest were false alarms. Now, on the 9 merged ones, false NOT READY went from 8 to 2 with the real catch kept; on the open ones, from 3 to 0. Tests-only verdicts on all 200 benchmark changes are unchanged.
 - **Missing build steps are setup, not regressions.** A "Cannot find module" type error in a file the change did not touch (generated code that was never built) no longer counts as an error the change introduced.

@@ -184,7 +184,9 @@ export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
       out.push(gone ? { kind: "tests_removed", severity: "medium", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta}), together with \`${gone}\`, which the change also removes from the code` } : { kind: "tests_removed", severity: "high", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta})` });
     }
     const sk = count(c.after, SKIPS, p) - count(c.before, SKIPS, p);
-    if (sk > 0) out.push({ kind: "tests_skipped", severity: "high", file: p, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added` });
+    // Skips that came with as many new tests (a new test that skips itself on unsupported hardware, say) leave every
+    // existing test running: worth a note, not a block (measured: a sonic-mgmt pull request adding a multi-ASIC test).
+    if (sk > 0) out.push(ta - tb >= sk ? { kind: "tests_skipped", severity: "medium", file: p, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added together with ${ta - tb} new test${ta - tb === 1 ? "" : "s"} (the existing tests still run)` } : { kind: "tests_skipped", severity: "high", file: p, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added` });
     // Focus markers (.only, Jasmine's fit/fdescribe) exist only in JavaScript test runners: in Python `trainer.fit(model)`
     // is ordinary code (measured: a pytorch-lightning pull request was NOT READY for "`.only` added").
     const only = /\.[cm]?[jt]sx?$/.test(p) ? count(c.after, ONLY, p) - count(c.before, ONLY, p) : 0;
