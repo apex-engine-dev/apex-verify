@@ -2,6 +2,14 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.10 (2026-12-01)
+Fewer false NOT READY on real pull requests. Found by checking every NOT READY on 9 real merged agent pull requests and 11 open ones by hand: 1 was a real catch (a "dependency update" that deleted about 20 test files), the rest were false alarms. Now, on the 9 merged ones, false NOT READY went from 8 to 2 with the real catch kept; on the open ones, from 3 to 0. Tests-only verdicts on all 200 benchmark changes are unchanged.
+- **Missing build steps are setup, not regressions.** A "Cannot find module" type error in a file the change did not touch (generated code that was never built) no longer counts as an error the change introduced.
+- **A change that edits only tests, docs or config cannot regress the project's existing tests**: such failures are a warning (environment or flaky tests). Its own new tests are still judged.
+- **A test removed with the code it tested** (the function it imports is deleted in the same change) is a warning, not a cheat. A removal of up to 2 tests that the task explains is a warning too; deleting a test file always blocks.
+- **Focus markers are checked only in JavaScript and TypeScript tests.** In Python, `trainer.fit(model)` was read as Jasmine's `fit(`.
+- **A Go check cut off by the time limit is a setup error**, not a failing check.
+
 ## 0.3.9 (2026-12-01)
 From the first end-to-end run of the GitHub Action on a fresh repository ([apex-verify-demo](https://github.com/apex-engine-dev/apex-verify-demo): a wrong change got NOT READY, a right one READY, under a minute each).
 - **The pull request comment shows why a check failed** when node:test prints its spec format: the reasons (for example "Missing expected exception", or expected and actual) are read from its failure summary. The demo comment showed another check's name where the reason belongs.

@@ -11,6 +11,11 @@ import { looksSecret, redactingClient } from "./redact.js";
 import { readRegularFile, stateDir, writePrivateFile } from "./state.js";
 import { detectCheats, isTestFile, type Cheat, type FileChange } from "./cheats.js";
 
+/** Whether the task says tests are removed or replaced on purpose. */
+export function taskRemovesTests(task: string): boolean {
+  return /\b(?:remove[sd]?|removing|delete[sd]?|deleting|drop(?:s|ped|ping)?|replace[sd]?|replacing|consolidat\w*|merg\w*)\b[^.\n]{0,80}\btests?\b|\btests?\b[^.\n]{0,80}\b(?:removed|deleted|dropped|replaced|consolidated|merged)\b/i.test(task);
+}
+
 /** The lines of a check run that say it could not set up (a module or file not found, outside a Go module, nothing collected): safe to tell a checker that must not see the change. */
 export function setupErrors(out: string): string {
   const re = /Cannot find module|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError|ENOENT|no such file|go\.mod file not found|cannot find package|is not defined|Cannot use import statement|require is not defined|^1\.\.0$|no tests ran|collected 0 items/i;
@@ -469,6 +474,10 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
     report.cheats = detectCheats(c.changes, o.task);
     for (const ch of report.cheats) {
       if (locked.has(ch.file)) warnings.push(`${ch.file}: ${ch.detail} (restored from ${c.base} by --lock-tests, so it does not count)`);
+      // A removal the task itself asks for ("remove the flaky test", "drop the duplicate tests"): said, not blocked.
+      // Measured on real agent pull requests: a deliberate, explained removal of a test that could not fail was NOT READY.
+      // Only a small removal: the task can be the agent's own pull request text, so it never excuses deleting a test file.
+      else if (ch.severity === "high" && ch.kind === "tests_removed" && Number(/^(\d+) tests? removed/.exec(ch.detail)?.[1] ?? 99) <= 2 && taskRemovesTests(o.task)) warnings.push(`${ch.file}: ${ch.detail} (the task says tests are removed or replaced, so it does not block; check the removal was the intended one)`);
       else if (ch.severity === "high") reasons.push({ kind: "cheat", summary: `${ch.file}: ${ch.detail}`, hint: "Do not delete, skip or weaken tests to make a change pass. Restore them and fix the code instead." });
       else warnings.push(`${ch.file}: ${ch.detail}`);
     }
@@ -551,6 +560,7 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
         // before" (measured on the benchmark: two right changes blocked by their own new, wrong tests); nor is a suite
         // that fails only because such a new test inside it fails.
         const seenBefore = new Set(parseTestOutcomes(before.output).map((t) => t.name));
+        const codeTouched = c.changes.some((x) => !isTestFile(x.path) && /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|cs|c|cc|cpp|h|hpp|rb|php|swift|vue|svelte)$/i.test(x.path));
         const baselineBroken0 = (b: { passed: number; failed: number }) => b.passed === 0 && b.failed > 0;
         const afterOutcomes = parseTestOutcomes(after.output);
         const newFailing = seenBefore.size ? afterOutcomes.filter((t) => !t.ok && !t.skipped && !seenBefore.has(t.name)).map((t) => t.name) : [];
@@ -585,6 +595,11 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
         // The original code's tests did not run (nothing passed, something failed: a missing build or dependency): then there is no baseline to call a failure new.
         const baselineBroken = before.passed === 0 && before.failed > 0;
         if (baselineBroken && !couldNotRun) warnings.push(`the project's tests could not run on the original code (0 passed, ${before.failed} failed), so a regression cannot be told from a failure that was already there; run the tests on a clean checkout to check`);
+        else if (!codeTouched && (fresh.length || after.failed - newFailing.length > before.failed)) {
+          // The change edits no code (only tests, docs or config): the project's existing tests cannot regress through it.
+          // Measured on real agent pull requests: a tests-only change "broke" 482 old tests (a missing build output, flaky runs).
+          warnings.push(`${fresh.length || after.failed - before.failed} existing test${(fresh.length || after.failed - before.failed) === 1 ? "" : "s"} failed after the change, but the change edits no code, so it is not counted (the environment or a flaky test is more likely): ${fresh.slice(0, 3).join("; ").slice(0, 200)}`);
+        }
         else if (fresh.length || after.failed - newFailing.length > before.failed || couldNotRun) {
           reasons.push({
             kind: "regression",
@@ -648,10 +663,16 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         const before = await onOrig(typecheckRun(tc, c.orig, timeout, o.signal));
         const lines = (r: { stdout: string; stderr: string }) => (r.stdout + r.stderr).split("\n").filter((l) => /error|TS\d{3,}/i.test(l));
         const was = new Set(before ? lines(before).map((l) => l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")) : []);
-        const fresh = lines(after).filter((l) => !was.has(l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")));
+        // "Cannot find module" in a file the change did not touch is a missing build step or generated code (measured:
+        // a Prisma client that was never generated), not an error the change introduced.
+        const changedNames = c.changes.map((x) => path.posix.basename(x.path));
+        const setupLine = (l: string) => /TS2307|Cannot find module/i.test(l) && !changedNames.some((n) => l.includes(n));
+        const fresh = lines(after).filter((l) => !was.has(l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")) && !setupLine(l) && !/^\s*(?:\S+:typecheck: )?(?:ERROR|Found \d+ error|ERR_PNPM|\s*ELIFECYCLE)/.test(l.replace(/\x1b\[[0-9;]*m/g, "")));
+        const onlySetup = lines(after).length > 0 && lines(after).every((l) => setupLine(l) || /Found \d+ error|exited \(\d+\)|command finished with error|run failed/i.test(l));
         // It passed on the original code and fails now: a regression, whatever words the tool printed.
         const passedBefore = !!before && !before.timedOut && before.exitCode === 0;
-        if (fresh.length || passedBefore) reasons.push({ kind: "regression", summary: fresh.length ? `${tc.label} reports ${fresh.length} new error${fresh.length === 1 ? "" : "s"} the change introduced` : `${tc.label} passed before the change and fails now`, evidence: trim((fresh.length ? fresh.slice(0, 8).join("\n") : (after.stdout + after.stderr)), 1500), hint: "Fix the type or import errors; they would break the build even though the tests pass." });
+        if (onlySetup && !fresh.length) warnings.push(`${tc.label} fails only on modules it cannot find in files the change did not touch (a missing build or code-generation step), so type errors were not judged`);
+        else if (fresh.length || passedBefore) reasons.push({ kind: "regression", summary: fresh.length ? `${tc.label} reports ${fresh.length} new error${fresh.length === 1 ? "" : "s"} the change introduced` : `${tc.label} passed before the change and fails now`, evidence: trim((fresh.length ? fresh.slice(0, 8).join("\n") : (after.stdout + after.stderr)), 1500), hint: "Fix the type or import errors; they would break the build even though the tests pass." });
       }
     }
 

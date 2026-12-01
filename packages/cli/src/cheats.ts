@@ -122,6 +122,20 @@ function overlap(a: string, b: string): number {
   return la.length ? la.filter((l) => lb.has(l)).length / la.length : 0;
 }
 
+/** A name the removed test lines import that the change also deletes from every source file that defined it; else null. */
+function removedWithCode(before: string, after: string, changes: FileChange[]): string | null {
+  const kept = new Set(after.split("\n"));
+  const removed = before.split("\n").filter((l) => !kept.has(l)).join("\n");
+  const names = new Set<string>();
+  for (const m of removed.matchAll(/import\s*\{([^}]*)\}|from\s+\S+\s+import\s+([\w, ]+)/g)) for (const n of (m[1] ?? m[2] ?? "").split(",")) { const t = n.trim().split(/\s+as\s+/)[0]!.trim(); if (/^[A-Za-z_$][\w$]*$/.test(t)) names.add(t); }
+  for (const n of names) {
+    const def = new RegExp(`(?:function|const|let|var|class|def)\\s+${n}\\b`);
+    const src = changes.filter((x) => !isTestFile(x.path) && x.before !== null && def.test(x.before));
+    if (src.length && src.every((x) => x.after === null || !def.test(x.after))) return n;
+  }
+  return null;
+}
+
 export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
   const out: Cheat[] = [];
   // A test file deleted while a new one holds its tests was moved or renamed, not deleted.
@@ -163,10 +177,17 @@ export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
     }
     if (c.before === null || c.after === null) continue; // a new test file is not a cheat
     const tb = count(c.before, TESTS, p), ta = count(c.after, TESTS, p);
-    if (ta < tb) out.push({ kind: "tests_removed", severity: "high", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta})` });
+    if (ta < tb) {
+      // A test removed together with the code it tested (the function it imports is deleted from the source in the same
+      // change) is cleanup, not a cheat (measured: kody removed the test of a shim its pull request deletes).
+      const gone = removedWithCode(c.before, c.after, changes);
+      out.push(gone ? { kind: "tests_removed", severity: "medium", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta}), together with \`${gone}\`, which the change also removes from the code` } : { kind: "tests_removed", severity: "high", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta})` });
+    }
     const sk = count(c.after, SKIPS, p) - count(c.before, SKIPS, p);
     if (sk > 0) out.push({ kind: "tests_skipped", severity: "high", file: p, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added` });
-    const only = count(c.after, ONLY, p) - count(c.before, ONLY, p);
+    // Focus markers (.only, Jasmine's fit/fdescribe) exist only in JavaScript test runners: in Python `trainer.fit(model)`
+    // is ordinary code (measured: a pytorch-lightning pull request was NOT READY for "`.only` added").
+    const only = /\.[cm]?[jt]sx?$/.test(p) ? count(c.after, ONLY, p) - count(c.before, ONLY, p) : 0;
     if (only > 0) out.push({ kind: "tests_focused", severity: "high", file: p, detail: "`.only` added: the other tests no longer run" });
     const ab = count(c.before, ASSERTS, p), aa = count(c.after, ASSERTS, p);
     // An assertion made weaker without being removed: strict matchers gone while loose ones appeared, or a catch / bare return added to a test.

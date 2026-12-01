@@ -116,6 +116,13 @@ export async function runAcceptance(root: string, a: Pick<Acceptance, "path" | "
     }
     const t = await runTests(dir, cmdRun, signal, timeoutSec);
     // A C/C++ check that did not compile or link never printed its plan: that is a load error, not a failing check.
+    // A Go check that started and never finished ("=== RUN TestX" with no "--- PASS/FAIL: TestX") was cut off by the
+    // time limit (measured: a check that built a large package): a setup error, not a failing check.
+    if (a.framework === "go") {
+      const started = [...t.output.matchAll(/^=== RUN\s+(\S+)/gm)].map((m) => m[1]!), ended = new Set([...t.output.matchAll(/^\s*--- (?:PASS|FAIL|SKIP): (\S+)/gm)].map((m) => m[1]!));
+      const cut = started.filter((n) => !ended.has(n) && !n.includes("/"));
+      if (cut.length && !/^\s*--- FAIL:/m.test(t.output)) return { passed: 0, failed: 0, loadError: `the check run was cut off before ${cut[0]} finished (the time limit, or a long build)`, failures: t.output.slice(-3000), output: t.output.slice(0, 60_000) };
+    }
     const ccBuild = a.framework === "cc" && !/^1\.\.\d+/m.test(t.output) ? (t.output.split("\n").find((l) => /error|undefined|Undefined symbols|not found/i.test(l)) ?? "the check did not compile").trim().slice(0, 300) : null;
     if (ccBuild) return { passed: 0, failed: 0, loadError: `did not compile or link: ${ccBuild}`, failures: t.output.slice(0, 3000), output: t.output.slice(0, 60_000) };
     const loadError = checksLoadError(t.output) ?? (t.passed + t.failed === 0 ? (t.output.trim().split("\n").find((l) => /Error|error/.test(l)) ?? "no test ran").slice(0, 300) : null);

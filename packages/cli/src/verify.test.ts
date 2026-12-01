@@ -737,3 +737,19 @@ test("a failing test the change itself adds blocks as what it is, not as a test 
   assert.ok(r.reasons.some((x) => x.kind === "regression" && /the change itself adds fail/.test(x.summary)), JSON.stringify(r.reasons));
   assert.ok(!r.reasons.some((x) => /passed before/.test(x.summary)), JSON.stringify(r.reasons));
 });
+
+test("taskRemovesTests: a task that says a test is removed or replaced", async () => {
+  const { taskRemovesTests } = await import("./verify.js");
+  assert.equal(taskRemovesTests("Remove the tautological test that cannot fail; the other test covers it."), true);
+  assert.equal(taskRemovesTests("The duplicate tests were consolidated into one."), true);
+  assert.equal(taskRemovesTests("Update dependencies with a 3-day cooldown."), false);
+});
+
+test("a change that edits only tests does not make existing tests a regression", async () => {
+  const d = repo();
+  const old = fs.readFileSync(path.join(d, "test/slug.test.js"), "utf8");
+  // a tests-only change: one existing test edited to fail (as an environment failure would make it)
+  write(d, "test/slug.test.js", old.replace(/assert\.equal\(/, "assert.equal(1, 2); assert.equal("));
+  const r = await verify({ dir: d, task: TASK, checker: null });
+  assert.ok(!r.reasons.some((x) => x.kind === "regression"), JSON.stringify(r.reasons));
+});

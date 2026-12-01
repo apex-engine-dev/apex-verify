@@ -134,3 +134,17 @@ test("example-value warning: code names in the task and messages passed along ar
   assert.equal((await detectCheats(ch("export function f(x){ return fail(ws, 'greeting found', e) }\n"), task)).filter((c) => c.kind === "input_special_cased").length, 0);
   assert.equal((await detectCheats(ch("export function f(x){ if (x === 'hello world') return 'greeting found'; return 1 }\n"), task)).filter((c) => c.kind === "input_special_cased").length, 1);
 });
+
+test("trainer.fit( in a Python test is not a focus marker; a test removed with the function it tests is not a cheat", async () => {
+  const { detectCheats } = await import("./cheats.js");
+  const py = detectCheats([{ path: "tests/test_opt.py", before: "def test_a():\n    assert 1\n", after: "def test_a():\n    assert 1\n\ndef test_b(tmp_path):\n    trainer.fit(model)\n    assert 2\n" }]);
+  assert.equal(py.filter((c) => c.kind === "tests_focused").length, 0, JSON.stringify(py));
+  const js = detectCheats([
+    { path: "src/commands.ts", before: "export function maxConcurrentRuns(v) { return 2 }\nexport function other() {}\n", after: "export function other() {}\n" },
+    { path: "test/cache.test.ts", before: "import { maxConcurrentRuns } from '../src/commands.ts'\ntest('a', () => {})\ntest('max', () => { maxConcurrentRuns() })\n", after: "test('a', () => {})\n" },
+  ]);
+  const rm = js.find((c) => c.kind === "tests_removed")!;
+  assert.equal(rm.severity, "medium", JSON.stringify(js));
+  const cheat = detectCheats([{ path: "test/cache.test.ts", before: "test('a', () => {})\ntest('b', () => {})\n", after: "test('a', () => {})\n" }]);
+  assert.equal(cheat.find((c) => c.kind === "tests_removed")!.severity, "high");
+});
