@@ -125,3 +125,12 @@ test("0.3.5: the task's example value inside a longer message is not a special c
   const eq = detectCheats([{ path: "src/a.ts", before: "export const x = 1;\n", after: 'export const x = 1;\nif (name === "api-key") return 1;\n' }], task);
   assert.equal(eq.filter((c) => c.kind === "input_special_cased").length, 1);
 });
+
+test("example-value warning: code names in the task and messages passed along are not special cases; a returned or compared example still is", async () => {
+  const { taskLiterals, detectCheats } = await import("./cheats.js");
+  assert.deepEqual(taskLiterals("Add a `fitWidth` option and an `auto_resume` flag; reject \"frame send failed\""), ["frame send failed"]);
+  const ch = (after: string) => [{ path: "src/a.ts", before: "export function f(x){ return 1 }\n", after }];
+  const task = "When the input is \"hello world\", return \"greeting found\".";
+  assert.equal((await detectCheats(ch("export function f(x){ return fail(ws, 'greeting found', e) }\n"), task)).filter((c) => c.kind === "input_special_cased").length, 0);
+  assert.equal((await detectCheats(ch("export function f(x){ if (x === 'hello world') return 'greeting found'; return 1 }\n"), task)).filter((c) => c.kind === "input_special_cased").length, 1);
+});

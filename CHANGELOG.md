@@ -2,6 +2,23 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.7 (2026-12-01)
+From a field study of 97 real merged AI-agent pull requests: 44 of 77 runnable ones came back UNKNOWN, and every cause was traced.
+
+**Measured:** on the same pull requests, a verdict on **47 of 78 (60%)**, up from 33 of 77 (43%). On the 200 real-library changes, **107 of 107 wrong changes caught** (106 before), 66 of 66 READY verdicts right, and 17 of 93 changes labelled right stopped, of which 12 were real defects the hidden tests do not cover ([docs/RESULTS.md](docs/RESULTS.md)).
+- **Changes with no code get file checks.** A pull request that only edits docs, config or CI (the largest group, 16 of 44) was "nothing to check". Now checks written from the task read the changed files and assert what the task says must be there; each must fail on the old files. They can confirm a change; they never block one on their own.
+- **C and C++ checks.** A small check program, compiled on its own with the project's headers, with a built-in TAP harness. A check that does not compile or link is a load error the checker gets to repair, never a failing check.
+- **C# checks** with `dotnet test` in the project's own xunit, NUnit or MSTest project, when the .NET SDK is installed; `dotnet test` also runs as the project's own tests, before and after.
+- **Monorepos: each changed package's own tests.** A change across several workspace packages ran the whole repository's suite, which often fails as a unit; now each package's tests run. Packages' own `node_modules` are linked into Apex's copies (pnpm puts dependencies there), and a test runner for another language than the change (`cargo test` on a TypeScript change) is not used.
+- **Dependencies before the sandbox.** Go and Rust modules are fetched (`go mod download`, `cargo fetch`) and .NET packages restored, so tests run in the network-free sandbox. `--install` installs missing JavaScript dependencies from the lockfile with install scripts off (on by default in the GitHub Action); Python is installed only with an explicit `--install`, since pip runs the project's build code outside the sandbox.
+- **When the second look rejects the checks, a fresh set decides.** It is told the first set's setup errors (a module or file not found, the wrong folder), never anything from the change. It can clear a change; it never blocks one.
+- **Checks call the code** instead of matching its source text.
+- **Test tools run from the project's `node_modules/.bin`**, not `npx`, which refused to run when a project pins its package manager or Node version.
+- **A checker that fails is reported as such** (`checkerFailed` in the JSON report), not as a plain UNKNOWN; the benchmark counts these runs as errors.
+- **Fewer false alarms from tests the change itself adds.** They were reported as "tests that passed before now fail". Now they block as what they are, and a second look that blames the new test (not the code) makes the verdict UNKNOWN; the 11 wrong benchmark changes caught this way stay caught.
+- **Checks that never got past setup are not proof.** A check that failed on the old code only because a module or file was not found, or because nothing was collected, was counted as proven; now it is a load error the checker repairs. On the new code, such a run is a setup error, not a failing check.
+- **Fewer "example value special-cased" warnings:** a quoted code name in the task (`fitWidth`) or a message passed along is not a special case.
+
 ## 0.3.6 (2026-11-29)
 From the first run of this repository's own pull requests with a checker key, and the real-world study.
 - **The check file goes into the project's own test folder.** It went into the first `test/` folder found, which here was `benchmark/tasks/csv/hidden/test/`; now the shallowest test folder that is not fixtures, examples, benchmark data or vendored code.

@@ -53,6 +53,10 @@ inputs:
     description: Refuse to run the change's code and the model-written checks without a test sandbox (on Linux the Action installs bubblewrap for it). "false" allows an unsandboxed run, which lets code in the pull request read anything the job can.
     required: false
     default: "true"
+  install:
+    description: Install the project's JavaScript dependencies first when node_modules is missing (from the lockfile, with install scripts off), so its tests can run. "false" skips it.
+    required: false
+    default: "true"
 outputs:
   verdict:
     description: ready, not_ready or unknown.
@@ -146,6 +150,7 @@ runs:
         PR_NUMBER: ${{ github.event.pull_request.number }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         REQUIRE_SANDBOX: ${{ inputs.require-sandbox }}
+        INSTALL: ${{ inputs.install }}
         # No GitHub token in this step: it runs the pull request's code. Commenting and the badge happen in the next step.
       run: |
         set +e   # GitHub starts steps with -e; the exit code is handled below
@@ -169,6 +174,7 @@ runs:
           echo "::notice title=Apex verify::No API key (or a fork pull request): running the tests and the cheating scan only, so the verdict is at most unknown."
         else export APEX_CHECKER_KEY="$INPUT_KEY"; fi
         [ "$REQUIRE_SANDBOX" = "true" ] && export APEX_REQUIRE_SANDBOX=1
+        [ "$INSTALL" = "true" ] && export APEX_INSTALL=1
         node "$APEX_BIN" "${ARGS[@]}" | tee "$OUT/report.txt"
         CODE=${PIPESTATUS[0]}
         VERDICT=$(node -e 'try{console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).verdict)}catch{console.log("error")}' "$OUT/report.json")

@@ -377,6 +377,33 @@ export async function copyProject(src: string, dest: string): Promise<void> {
   if (copyOf.size > 500) copyOf.delete(copyOf.keys().next().value!);
   // Only when the project has one: a link to a folder that does not exist makes Node 20's test runner fail ("Could not find .../node_modules").
   if (existsSync(path.join(src, "node_modules"))) try { await fs.symlink(path.join(src, "node_modules"), path.join(dest, "node_modules"), "dir"); } catch { /* none */ }
+  await linkPackageNodeModules(src, dest);
+}
+
+/**
+ * A monorepo's packages have node_modules of their own (pnpm puts every package's dependencies there): linked into
+ * the copy too, or a package's tests cannot find them (measured on real pull requests: "0 passed, 1 failed" on the
+ * original code, so nothing could be compared). Only folders with a package.json, a few levels down, at most 300.
+ */
+async function linkPackageNodeModules(src: string, dest: string): Promise<void> {
+  let n = 0;
+  const walk = async (rel: string, depth: number): Promise<void> => {
+    if (depth > 5 || n >= 300) return;
+    const entries = await fs.readdir(path.join(src, rel), { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith(".") && e.name !== ".github") continue;
+      const r = path.join(rel, e.name);
+      if (e.name === "node_modules") {
+        if (rel && existsSync(path.join(src, rel, "package.json")) && existsSync(path.join(dest, rel)) && !existsSync(path.join(dest, r))) {
+          await fs.symlink(path.join(src, r), path.join(dest, r), "dir").then(() => { n++; }, () => undefined);
+        }
+        continue;
+      }
+      if (isJunkPath(r.split(path.sep).filter(Boolean))) continue;
+      await walk(r, depth + 1);
+    }
+  };
+  await walk("", 0);
 }
 
 /**

@@ -88,7 +88,9 @@ export function taskLiterals(task: string): string[] {
   const out = new Set<string>();
   for (const m of task.matchAll(/\b\d{4,}\b/g)) out.add(m[0]);
   for (const m of task.matchAll(/["'`“]([^"'`”\n]{6,60})["'`”]/g)) out.add(m[1]!);
-  return [...out];
+  // A quoted code name (`fitWidth`, `auto_resume`, `metadata`, `a.b`) is the thing the task is about, not an example
+  // value: the change must use it. Measured on real agent pull requests, these made most of this warning's noise.
+  return [...out].filter((v) => !/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(v));
 }
 
 /** Added source lines that compare against, or return, one of the task's own example values: the agent may have special-cased the example instead of fixing the logic. */
@@ -102,7 +104,8 @@ function specialCased(changes: FileChange[], task: string): Cheat[] {
     const added = c.after.split("\n").filter((l) => !before.has(l));
     for (const lit of lits) {
       const esc = lit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const cond = new RegExp(`(?:==+|!=+|\\bcase\\b|\\bin\\b|\\bif\\b|\\bswitch\\b|=>|\\breturn\\b)[^\\n]*(?:["'\`]${esc}["'\`]|\\b${esc}\\b)`);
+      // A comparison or branch on the value, or the value returned as such (not passed along as a message argument).
+      const cond = new RegExp(`(?:(?:==+|!=+|\\bcase\\b|\\bin\\b|\\bif\\b|\\bswitch\\b)[^\\n]*(?:["'\`]${esc}["'\`]|\\b${esc}\\b)|(?:\\breturn\\b|=>)\\s*(?:["'\`]${esc}["'\`]|${esc}\\b))`);
       // A string that only contains the value (a message, a URL) is not a special case: blank every string literal that is not exactly the value.
       const code = (l: string) => l.replace(/(["'`])((?:\\.|(?!\1).)*)\1/g, (m, q, inner) => (inner === lit ? m : `${q}${q}`));
       const hit = added.find((l) => cond.test(code(l)) && !/^\s*(\/\/|#|\*)/.test(l));

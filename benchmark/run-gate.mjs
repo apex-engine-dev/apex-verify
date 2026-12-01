@@ -50,8 +50,8 @@ await Promise.all(Array.from({ length: conc }, async () => {
     let verdict = "error";
     try {
       const r = await run(process.execPath, [CLI, prompt(it.task), "--dir", path.join(HERE, "tasks", it.task, "project"), "--diff", path.join(HERE, "changes", it.task, `${it.change}.diff`), "--format", "json", ...verifyArgs, ...pass], { env: { ...process.env, APEX_CACHE_DIR: path.join(cache, key) }, maxBuffer: 32 << 20 });
-      verdict = JSON.parse(r.stdout).verdict;
-    } catch (e) { try { verdict = JSON.parse(e.stdout).verdict; } catch { verdict = "error"; } }
+      const j = JSON.parse(r.stdout); verdict = j.checkerFailed ? "error" : j.verdict;
+    } catch (e) { try { const j = JSON.parse(e.stdout); verdict = j.checkerFailed ? "error" : j.verdict; } catch { verdict = "error"; } }
     results.push({ ...it, verdict });
     console.error(`[${++done}/${items.length}] ${it.task}:${it.change} correct=${it.correct} -> ${verdict}`);
   }

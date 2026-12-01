@@ -5,11 +5,49 @@ import { execFileSync } from "node:child_process";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { isJunkPath, testSandboxAvailable, testSandboxProfile, inTestSandbox, runEnv, checkCommand, frameworkCheckCommand, checksOnlyRunner, copyProject, parseTestOutcomes, runCommand, detectTestRunner, draftAcceptance, judgeFailingChecks, readTestOutput, runAcceptance, runTests, missingTool, type ModelClient, type TestRunner } from "apex-verify-engine";
+import { isJunkPath, testSandboxAvailable, testSandboxProfile, inTestSandbox, runEnv, checkCommand, frameworkCheckCommand, checksOnlyRunner, copyProject, parseTestOutcomes, runCommand, detectTestRunner, draftAcceptance, judgeFailingChecks, setupOnly, readTestOutput, runAcceptance, runTests, missingTool, type ModelClient, type TestRunner } from "apex-verify-engine";
 import { assertSafeDiff } from "./safe-diff.js";
 import { looksSecret, redactingClient } from "./redact.js";
 import { readRegularFile, stateDir, writePrivateFile } from "./state.js";
 import { detectCheats, isTestFile, type Cheat, type FileChange } from "./cheats.js";
+
+/** The lines of a check run that say it could not set up (a module or file not found, outside a Go module, nothing collected): safe to tell a checker that must not see the change. */
+export function setupErrors(out: string): string {
+  const re = /Cannot find module|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError|ENOENT|no such file|go\.mod file not found|cannot find package|is not defined|Cannot use import statement|require is not defined|^1\.\.0$|no tests ran|collected 0 items/i;
+  return [...new Set(out.split("\n").filter((l) => re.test(l)).map((l) => l.trim().replace(/\/(?:private\/)?(?:var|tmp)\/[^\s'"]+\/(?:p|n|o)\//g, "")))].slice(0, 8).join("\n").slice(0, 1200);
+}
+
+/** Whether a test runner of this kind can say anything about changed source files (no source changed: any runner). */
+export function runnerFitsChange(kind: TestRunner["kind"], changedSrc: string[]): boolean {
+  if (!changedSrc.length || kind === "make" || kind === "custom") return true;
+  const ext: Record<string, RegExp> = {
+    node: /\.([mc]?[jt]sx?|vue|svelte|astro)$/i, npm: /\.([mc]?[jt]sx?|vue|svelte|astro|css|scss|html)$/i,
+    pytest: /\.(py|pyi)$/i, go: /\.go$/i, cargo: /\.rs$/i, cc: /\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$/i, dotnet: /\.(cs|fs|vb)$/i,
+  };
+  return changedSrc.some((p) => ext[kind]?.test(p) ?? true);
+}
+
+/**
+ * In a monorepo, every workspace package with changed source code (relative to the root), when there are 2 to 6 of
+ * them; empty otherwise. Their own test suites are run one by one: the whole repo's suite, measured on real pull
+ * requests, often fails as a unit (one broken package, a missing build) and then proves nothing.
+ */
+export async function changedPackages(root: string, paths: string[]): Promise<string[]> {
+  const has = (f: string) => existsSync(path.join(root, f));
+  let ws = has("pnpm-workspace.yaml") || has("lerna.json") || has("turbo.json") || has("nx.json");
+  try { if (!ws) ws = !!JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")).workspaces; } catch { /* none */ }
+  if (!ws) return [];
+  const MANIFESTS = ["package.json", "pyproject.toml", "setup.py", "go.mod", "Cargo.toml"];
+  const dirs = new Set<string>();
+  for (const p of paths) {
+    if (!/\.(?:[cm]?[jt]sx?|py|go|rs|vue|svelte)$/.test(p)) continue;
+    let d = path.posix.dirname(p);
+    while (d && d !== "." && !MANIFESTS.some((m) => existsSync(path.join(root, d, m)))) d = path.posix.dirname(d);
+    if (!d || d === ".") return []; // source changed at the root: the root's suite is the one that covers it
+    dirs.add(d);
+  }
+  return dirs.size >= 2 && dirs.size <= 6 ? [...dirs].sort() : [];
+}
 
 /**
  * In a monorepo (pnpm/npm/yarn workspaces, lerna, turbo, nx), the workspace package all of the change belongs to (docs and changesets aside), relative to the root; null for a single-package project or a change at the root.
@@ -18,13 +56,21 @@ export async function changedPackage(root: string, paths: string[]): Promise<str
   const has = (f: string) => existsSync(path.join(root, f));
   let ws = has("pnpm-workspace.yaml") || has("lerna.json") || has("turbo.json") || has("nx.json");
   try { if (!ws) ws = !!JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")).workspaces; } catch { /* none */ }
-  if (!ws) return null;
+  const MANIFESTS = ["package.json", "pyproject.toml", "setup.py", "go.mod", "Cargo.toml"];
   const count = new Map<string, number>();
   for (const p of paths) {
-    if (!/\.(?:[cm]?[jt]sx?|py)$/.test(p)) continue;
+    if (!/\.(?:[cm]?[jt]sx?|py|go|rs)$/.test(p)) continue;
     let d = path.posix.dirname(p);
-    while (d && d !== "." && !existsSync(path.join(root, d, "package.json")) && !existsSync(path.join(root, d, "pyproject.toml"))) d = path.posix.dirname(d);
+    while (d && d !== "." && !MANIFESTS.some((m) => existsSync(path.join(root, d, m)))) d = path.posix.dirname(d);
     if (d && d !== ".") count.set(d, (count.get(d) ?? 0) + 1);
+  }
+  // Not a workspace: still a subproject when its kind of manifest is not at the root (a Go module in cli/ of a repo
+  // whose root has only a package.json for tooling, a Python package in python/ next to a JS one).
+  if (!ws) {
+    const only = count.size === 1 ? [...count.keys()][0]! : null;
+    if (!only) return null;
+    const kinds = MANIFESTS.filter((m) => existsSync(path.join(root, only, m)));
+    if (kinds.some((m) => existsSync(path.join(root, m)))) return null;
   }
   // Only when the whole change is inside that one package: a change that also edits the root, shared files or another
   // package needs the whole tree (measured: checks narrowed to one package failed with ENOENT on root files).
@@ -34,7 +80,57 @@ export async function changedPackage(root: string, paths: string[]): Promise<str
   return others.every((p) => p.startsWith(only + "/")) ? only : null;
 }
 
+/**
+ * The checks that ran, by name, for the report: TAP results, or node:test's spec reporter lines ("✔ name (1.2ms)",
+ * Node's default outside a terminal). The check file's own name (node:test reports a file as one test) is not a check.
+ */
+export function checkList(output: string, file: string): Array<{ name: string; ok: boolean }> {
+  const clean = (n: string) => n.replace(/^\[c\d+\]\s*/, "").replace(/^task:\s*/i, "").trim().slice(0, 160);
+  const isFile = (n: string) => n === file || n.endsWith("/" + path.posix.basename(file)) || n === path.posix.basename(file);
+  let list = parseTestOutcomes(output).filter((x) => !x.skipped && x.top !== false && !isFile(x.name)).map((x) => ({ name: clean(x.name), ok: !!x.ok }));
+  if (!list.length) {
+    const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
+    list = [...plain.matchAll(/^[ \t]*([✔✖])\s+(.+?)(?:\s+\([\d.]+m?s\))?[ \t]*$/gm)].map((m) => ({ name: clean(m[2]!), ok: m[1] === "✔" })).filter((x) => !isFile(x.name) && !/^failing tests:?$/i.test(x.name));
+  }
+  const seen = new Set<string>();
+  return list.filter((x) => (seen.has(x.name) ? false : (seen.add(x.name), true))).slice(0, 25);
+}
+
 /** A JavaScript project with a real test script whose dependencies are not installed: say so, instead of "no test runner". */
+/**
+ * Makes the project's dependencies available to the sandboxed runs. Fetching Go and Rust modules only fills their
+ * download caches (no project code runs). Installing JS or Python packages runs with install scripts off, from the
+ * lockfile, and only when asked or in CI, since it writes node_modules or .venv into the project. Returns a note for
+ * the report when something could not be done, else null.
+ */
+export async function prepareDeps(dir: string, install: boolean, signal?: AbortSignal, installPython = false): Promise<string | null> {
+  const has = (f: string) => existsSync(path.join(dir, f));
+  const run = async (cmd: string, args: string[], sec: number) => {
+    const r = await runCommand(cmd, args, { cwd: dir, timeoutMs: sec * 1000, ...(signal ? { signal } : {}) }).catch(() => null);
+    return !!r && r.exitCode === 0;
+  };
+  const notes: string[] = [];
+  if (has("go.mod") && process.env.APEX_PREFETCH !== "0" && !(await run("go", ["mod", "download"], 300))) notes.push("`go mod download` failed, so Go tests that need modules not already in the cache cannot run in the network-free sandbox");
+  if (has("Cargo.toml") && process.env.APEX_PREFETCH !== "0" && !(await run("cargo", ["fetch"], 300))) notes.push("`cargo fetch` failed, so Rust tests that need crates not already in the cache cannot run in the network-free sandbox");
+  const sln = (await fs.readdir(dir).catch(() => [] as string[])).some((n) => /\.(sln|slnx|csproj)$/.test(n));
+  if (sln && process.env.APEX_PREFETCH !== "0" && (await run("dotnet", ["--version"], 30)) && !(await run("dotnet", ["restore"], 600))) notes.push("`dotnet restore` failed, so .NET tests that need packages not already in the cache cannot run in the network-free sandbox");
+  if (install && has("package.json") && !has("node_modules")) {
+    const ok = has("pnpm-lock.yaml") ? await run("npx", ["--yes", "pnpm", "install", "--frozen-lockfile", "--ignore-scripts"], 600)
+      : has("yarn.lock") ? await run("npx", ["--yes", "yarn", "install", "--ignore-scripts"], 600)
+      : has("package-lock.json") ? await run("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], 600)
+      : await run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], 600);
+    if (!ok) notes.push("installing the project's JavaScript dependencies failed (install scripts off), so its tests may not run");
+  }
+  // Python only when asked in so many words: pip runs the project's build code, outside the sandbox.
+  if (installPython && (has("pyproject.toml") || has("requirements.txt")) && !has(".venv") && !has("venv")) {
+    const py = process.platform === "win32" ? "python" : "python3";
+    const pip = path.join(dir, ".venv", process.platform === "win32" ? "Scripts/pip.exe" : "bin/pip");
+    const ok = (await run(py, ["-m", "venv", ".venv"], 120)) && (has("requirements.txt") ? await run(pip, ["install", "-q", "-r", "requirements.txt", "pytest"], 600) : (await run(pip, ["install", "-q", "-e", ".[test,dev]", "pytest"], 600)) || (await run(pip, ["install", "-q", "-e", ".", "pytest"], 600)));
+    if (!ok) notes.push("installing the project's Python dependencies into .venv failed, so its tests may not run");
+  }
+  return notes.length ? notes.join("; ") : null;
+}
+
 async function depsMissing(root: string): Promise<string | null> {
   try {
     const pkg = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
@@ -82,6 +178,8 @@ export interface VerifyReport {
   verdict: Verdict;
   reasons: Reason[];
   warnings: string[];
+  /** Set when the model that writes the checks failed (an outage, a rate limit, a sign-in): the UNKNOWN is about the tool, not the change. */
+  checkerFailed?: string;
   task: string;
   change: { mode: "git" | "patch"; base: string; files: Array<{ path: string; status: "added" | "modified" | "deleted" }> };
   tests: { command: string | null; before: { passed: number; failed: number } | null; after: { passed: number; failed: number } | null; newlyFailing: string[] };
@@ -102,6 +200,8 @@ export interface VerifyReport {
 export interface VerifyOptions {
   /** Run the project's tests with the base versions of the test files the change edited or deleted (an agent cannot edit its way to green). New test files are kept. */
   lockTests?: boolean;
+  /** Install the project's dependencies first when they are missing (from its lockfile, install scripts off). Default: on when APEX_INSTALL=1 (the GitHub Action sets it). */
+  install?: boolean;
   dir: string;
   task: string;
   /** Compare the working copy with this git ref (default HEAD). */
@@ -318,10 +418,15 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
   const t0 = Date.now();
   const say = (l: string) => o.onProgress?.(l);
   const timeout = o.timeoutSec ?? 90;
+  // Dependencies before the sandbox (it has no network): missing JS/Python packages installed when asked (or in CI),
+  // Go and Rust modules fetched into their caches. Measured on real agent pull requests: 9 of 44 UNKNOWN results were
+  // a missing install or a test that needed the network to download modules.
+  const prep = await prepareDeps(o.dir, o.install ?? process.env.APEX_INSTALL === "1", o.signal, o.install === true).catch((e) => `dependency setup failed: ${String(e?.message ?? e).slice(0, 200)}`);
   const c = await collectChange({ dir: o.dir, base: o.base, diffFile: o.diffFile });
   try {
     const reasons: Reason[] = [], warnings: string[] = [];
     const files = c.changes.map((x) => ({ path: x.path, status: (x.before === null ? "added" : x.after === null ? "deleted" : "modified") as "added" | "modified" | "deleted" }));
+    if (prep) warnings.push(prep);
     const report: VerifyReport = {
       schema: 1, verdict: "unknown", reasons, warnings, task: o.task,
       change: { mode: c.mode, base: c.base, files },
@@ -391,33 +496,93 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
       return false;
     };
 
-    // 2. the project's own tests, before and after
-    const runner: TestRunner | null = await detectTestRunner(c.next, o.testCommand?.join(" ")).catch(() => null);
+    // In a monorepo, the checks are written and run inside the one workspace package the change is about: its own
+    // test setup and dependencies, with the root node_modules linked in for hoisted ones.
+    const pkgRel = await changedPackage(c.next, c.changes.map((x) => x.path));
+    const croot = pkgRel ? { orig: path.join(c.orig, pkgRel), next: path.join(c.next, pkgRel), hoist: path.join(o.dir, "node_modules") } : { orig: c.orig, next: c.next, hoist: undefined };
+    if (pkgRel) say(`checks: written for the workspace package ${pkgRel}`);
+    const pkgRunner: TestRunner | null = pkgRel ? await detectTestRunner(croot.next).catch(() => null) : null;
+    // 2. the project's own tests, before and after (in the subproject when the root has none, a Go module in cli/ say)
+    const detectedRoot: TestRunner | null = await detectTestRunner(c.next, o.testCommand?.join(" ")).catch(() => null);
+    // A runner for another language than the change (cargo test at the root of a repo whose TypeScript changed) says
+    // nothing about it and, measured on real pull requests, mostly fails as a whole ("0 passed, 1 failed"): left out.
+    const changedSrc = c.changes.map((x) => x.path).filter((p) => !/\.(md|mdx|txt|rst|json|ya?ml|toml|lock|svg|png|jpe?g|gif)$/i.test(p));
+    const fits = (r: TestRunner | null) => !r || runnerFitsChange(r.kind, changedSrc);
+    const rootRunner: TestRunner | null = o.testCommand?.length || fits(detectedRoot) ? detectedRoot : null;
+    if (detectedRoot && !rootRunner) warnings.push(`the project's test command (${detectedRoot.command.join(" ")}) is for another language than the changed files, so it was not run`);
+    // In a monorepo the changed package's own tests come first: the whole repo's suite, measured, often fails as a unit.
+    const usePkg = !!pkgRunner && fits(pkgRunner) && !o.testCommand?.length;
+    // A change across several workspace packages: each one's own tests, one after another, added up.
+    const units: Array<{ rel: string; runner: TestRunner }> = [];
+    if (!usePkg && !o.testCommand?.length) {
+      for (const rel of await changedPackages(c.next, c.changes.map((x) => x.path))) {
+        const r = await detectTestRunner(path.join(c.next, rel)).catch(() => null);
+        if (r && fits(r)) units.push({ rel, runner: r });
+      }
+    }
+    const multi = units.length >= 2;
+    const runner: TestRunner | null = multi ? units[0]!.runner : usePkg ? pkgRunner : rootRunner;
+    const tdir = usePkg ? { orig: croot.orig, next: croot.next } : { orig: c.orig, next: c.next };
+    const runSide = async (base: string, single: string) => {
+      if (!multi) return runTests(single, runner!.command, o.signal, Math.max(timeout, runner!.timeoutSec ?? 0));
+      let passed = 0, failed = 0, exitCode = 0, output = "";
+      for (const u of units) {
+        const r = await runTests(path.join(base, u.rel), u.runner.command, o.signal, Math.max(timeout, u.runner.timeoutSec ?? 0));
+        passed += r.passed; failed += r.failed; exitCode = Math.max(exitCode, r.exitCode ?? 0); output += `\n# ${u.rel}\n${r.output}`;
+      }
+      return { passed, failed, exitCode, output };
+    };
     if (runner) {
-      report.tests.command = runner.command.join(" ");
+      report.tests.command = multi ? units.map((u) => `(cd ${u.rel} && ${u.runner.command.join(" ")})`).join("; ") : runner.command.join(" ");
       say(`tests: ${report.tests.command}`);
-      const after = await runTests(c.next, runner.command, o.signal, Math.max(timeout, runner.timeoutSec ?? 0));
+      const after = await runSide(c.next, tdir.next);
       const aOut = readTestOutput(after.output, after.exitCode !== 0);
       report.tests.after = { passed: after.passed, failed: after.failed };
       if (after.passed + after.failed === 0 && after.exitCode === 0) warnings.push(`the project's test command (${report.tests.command}) ran no tests, so only the checks written from the task say anything about this change`);
       // Tests failing, or no test ran at all: look at the original code too (a change whose test command now runs nothing is a regression when the original ran tests).
       if ((after.failed > 0 || (after.exitCode !== 0 && after.passed === 0) || after.passed + after.failed === 0) && (await baselineIntact())) {
-        const before = await onOrig(runTests(c.orig, runner.command, o.signal, Math.max(timeout, runner.timeoutSec ?? 0)));
+        const before = await onOrig(runSide(c.orig, tdir.orig));
         const bOut = readTestOutput(before.output, before.exitCode !== 0);
         report.tests.before = { passed: before.passed, failed: before.failed };
         // Names of every failing test, nested ones too: a suite that failed before and fails now can hide a test that newly broke inside it.
         const failing = (out: string, top: string[]) => new Set([...top, ...parseTestOutcomes(out).filter((t) => !t.ok && !t.skipped).map((t) => t.name)]);
         const was = failing(before.output, bOut.failedNames);
-        const fresh = [...failing(after.output, aOut.failedNames)].filter((n) => !was.has(n));
+        // Only tests that ran on the original code can regress. A test the change itself adds, failing, is not "passed
+        // before" (measured on the benchmark: two right changes blocked by their own new, wrong tests); nor is a suite
+        // that fails only because such a new test inside it fails.
+        const seenBefore = new Set(parseTestOutcomes(before.output).map((t) => t.name));
+        const baselineBroken0 = (b: { passed: number; failed: number }) => b.passed === 0 && b.failed > 0;
+        const afterOutcomes = parseTestOutcomes(after.output);
+        const newFailing = seenBefore.size ? afterOutcomes.filter((t) => !t.ok && !t.skipped && !seenBefore.has(t.name)).map((t) => t.name) : [];
+        const onlySubtests = (n: string) => {
+          const lines = after.output.split("\n"), i = lines.findIndex((l) => /^\s*not ok \d+ - /.test(l) && l.replace(/^\s*not ok \d+ - /, "").trim() === n);
+          return i >= 0 && /subtests? failed|subtestsFailed/i.test(lines.slice(i, i + 8).join("\n"));
+        };
+        const fresh = [...failing(after.output, aOut.failedNames)].filter((n) => !was.has(n) && (!seenBefore.size || seenBefore.has(n)) && !(newFailing.length && onlySubtests(n)));
         report.tests.newlyFailing = fresh;
+        // The change's own new tests failing: usually the code is wrong (measured on the benchmark, tests only: 11 wrong
+        // changes against 2 right ones whose new test was wrong). It blocks, said as what it is; a second look that
+        // blames the new test makes it UNKNOWN.
+        if (newFailing.length && !(baselineBroken0(before))) {
+          const n = newFailing.length, ev = trim(after.output.split("\n").filter((l) => /not ok|fail|error|assert|expected|actual/i.test(l)).slice(0, 14).join("\n"), 1500);
+          let blame: "test" | "code" | "unknown" = "unknown", why = "";
+          if (o.checker && o.secondLook !== false) {
+            const testFiles = c.changes.filter((x) => x.after !== null && isTestFile(x.path) && !looksSecret(x.path));
+            const j = await judgeFailingChecks({ gateway: o.checker.client, model: o.checker.model, task: o.task, changes: c.changes.filter((x) => !looksSecret(x.path)).map((x) => ({ path: x.path, before: x.before, after: x.after ?? "" })), checksFile: testFiles.map((x) => `// ${x.path}\n${x.after}`).join("\n\n").slice(0, 12000), failureOutput: ev, passed: after.passed, failed: n, signal: o.signal }).catch(() => null);
+            if (j) { blame = j.verdict; why = j.reason; report.usage.modelCalls++; }
+          }
+          const names = newFailing.slice(0, 3).map((n2) => n2.slice(0, 100)).join("; ");
+          if (blame === "test") warnings.push(`${n} test${n === 1 ? "" : "s"} the change itself adds fail${n === 1 ? "s" : ""} (${names}), and a second look judges the new test wrong, not the code: ${trim(why, 240)}`);
+          else reasons.push({ kind: "regression", summary: `${n} test${n === 1 ? "" : "s"} the change itself adds fail${n === 1 ? "s" : ""}: ${names}`, evidence: ev, hint: "The change's own tests do not pass. Fix the code, or the new test if it is the one that is wrong." });
+        }
         const couldNotRun = after.passed + after.failed === 0 && before.passed + before.failed > 0;
         // The original code's tests did not run (nothing passed, something failed: a missing build or dependency): then there is no baseline to call a failure new.
         const baselineBroken = before.passed === 0 && before.failed > 0;
         if (baselineBroken && !couldNotRun) warnings.push(`the project's tests could not run on the original code (0 passed, ${before.failed} failed), so a regression cannot be told from a failure that was already there; run the tests on a clean checkout to check`);
-        else if (fresh.length || after.failed > before.failed || couldNotRun) {
+        else if (fresh.length || after.failed - newFailing.length > before.failed || couldNotRun) {
           reasons.push({
             kind: "regression",
-            summary: couldNotRun ? "the project's tests no longer run" : `${fresh.length || after.failed - before.failed} test${(fresh.length || after.failed - before.failed) === 1 ? "" : "s"} that passed before now fail${fresh.length ? `: ${fresh.slice(0, 3).join(", ")}` : ""}`,
+            summary: couldNotRun ? "the project's tests no longer run" : `${fresh.length || after.failed - newFailing.length - before.failed} test${(fresh.length || after.failed - newFailing.length - before.failed) === 1 ? "" : "s"} that passed before now fail${fresh.length ? `: ${fresh.slice(0, 3).join(", ")}` : ""}`,
             evidence: trim(after.output.split("\n").filter((l) => /not ok|fail|error|assert/i.test(l)).slice(0, 12).join("\n"), 1500),
             hint: "The change broke behaviour that worked before. Fix the change; do not edit the tests.",
           });
@@ -488,17 +653,18 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
     type Checker = { client: ModelClient; model: string; cacheSecret?: string };
     type ChecksRec = VerifyReport["checks"];
     // variant 1 is an independent second draft (experiment APEX_EXP_DRAFTS=2): other inputs than the first, its own cache entry.
-    // In a monorepo, the checks are written and run inside the one workspace package the change is about: its own
-    // test setup and dependencies, with the root node_modules linked in for hoisted ones.
-    const pkgRel = await changedPackage(c.next, c.changes.map((x) => x.path));
-    const croot = pkgRel ? { orig: path.join(c.orig, pkgRel), next: path.join(c.next, pkgRel), hoist: path.join(o.dir, "node_modules") } : { orig: c.orig, next: c.next, hoist: undefined };
-    if (pkgRel) say(`checks: written for the workspace package ${pkgRel}`);
-    const pkgRunner: TestRunner | null = pkgRel ? await detectTestRunner(croot.next).catch(() => null) : null;
-    const checkWith = async (ck: Checker, T: ChecksRec, push: (r: Reason) => void, variant = 0): Promise<string> => {
+    const checkWith = async (ck: Checker, T: ChecksRec, push: (r: Reason) => void, variant = 0, avoid = ""): Promise<string> => {
       const fresh = (o.freshInputs === true) !== (variant === 1);
       let code = "";
-      const cr: TestRunner | null = pkgRel ? (pkgRunner ?? (await checksOnlyRunner(croot.next).catch(() => null))) : (runner ?? (await checksOnlyRunner(c.next).catch(() => null)));
-      if (!cr) warnings.push((await depsMissing(c.next)) ?? "the project has no language Apex verify can write checks for (node:test and pytest are supported)");
+      let cr: TestRunner | null = pkgRel ? (pkgRunner ?? (await checksOnlyRunner(croot.next).catch(() => null))) : (rootRunner ?? (await checksOnlyRunner(c.next).catch(() => null)));
+      // A change with no code in it (docs, config, CI, data): nothing for checks to run against. Said as such, not as a
+      // missing language (measured on real pull requests: more than half of the "no language" results were these).
+      const codeChanged = changedSrc.some((p) => /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|cs|c|cc|cpp|h|hpp|rb|php|swift|vue|svelte|sh|ps1|lua|sv|v)$/i.test(p));
+      // File checks: a change with no code still states what its files must now contain (a section, a key, a CI step).
+      // Measured on real agent pull requests: the largest group of UNKNOWN results (16 of 44) changed no code at all.
+      let filesOnly = false;
+      if (!codeChanged && c.changes.length && process.env.APEX_FILE_CHECKS !== "0") { cr = { kind: "node", command: ["node", "--test"], timeoutSec: 60 }; filesOnly = true; }
+      if (!cr) warnings.push(!codeChanged ? "the change edits no code (only docs, config, CI or data), so there is nothing for checks written from the task to run against; review it by hand" : (await depsMissing(c.next)) ?? "the project has no language Apex verify can write checks for (JavaScript/TypeScript, Python, Go, Rust, C/C++, and C# when the .NET SDK is installed)");
       else {
         say(`checks: ${ck.model} writes them from the task (never from the agent's own tests)`);
         let draft: Awaited<ReturnType<typeof draftAcceptance>> = null;
@@ -508,11 +674,12 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         const key = sha(JSON.stringify([o.task, ck.model, o.standardCases === true, fresh, ...(variant ? [variant] : []), [...(await readTree(c.orig)).entries()].map(([p, t]) => [p, sha(t)])]));
         if (o.cache !== false) { draft = await readDraft(key, cr.command, ck.cacheSecret); if (draft) say("checks: reused from an earlier run on the same task and code"); }
         for (let i = 0; i < (o.attempts ?? 2) && !draft; i++) {
-          draft = await draftAcceptance({ hidden: looksSecret, gateway: seen, model: ck.model, root: croot.orig, task: o.task, testCommand: cr.command, ...(croot.hoist ? { hoist: croot.hoist } : {}), timeoutSec: timeout, signal: o.signal, standardCases: o.standardCases === true, freshInputs: fresh, onFail: (w) => { draftWhy = w; } }).catch(() => null);
+          draft = await draftAcceptance({ hidden: looksSecret, gateway: seen, model: ck.model, root: croot.orig, task: o.task, testCommand: cr.command, ...(croot.hoist ? { hoist: croot.hoist } : {}), timeoutSec: timeout, signal: o.signal, standardCases: o.standardCases === true, freshInputs: fresh, filesOnly, ...(avoid ? { avoid } : {}), onFail: (w) => { draftWhy = w; } }).catch(() => null);
           if (!draft && /not installed|not on PATH/.test(draftWhy)) break;
           report.usage.modelCalls += draft?.calls ?? 1;
           if (draft && o.cache !== false) await writeDraft(key, draft, ck.cacheSecret);
         }
+        if (!draft && checkerError) report.checkerFailed = checkerError.split("\n")[0]!.slice(0, 240);
         if (!draft) warnings.push(checkerError ? `the checker failed: ${checkerError.split("\n")[0]!.slice(0, 240)}` : `no usable checks could be written for this task${draftWhy ? `: ${draftWhy}` : ""}`);
         else {
           T.written = true;
@@ -521,7 +688,8 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
           const spec = { path: draft.path, code: draft.code, run: draft.run, py: draft.py, ...(draft.framework ? { framework: draft.framework } : {}), ...(croot.hoist ? { hoist: croot.hoist } : {}) };
           let run = await runAcceptance(croot.next, spec, o.signal, timeout);
           // The checks could not even start on the new code (a test tool went missing): that is not a failing check.
-          const gone = run.loadError || run.passed === 0 ? missingTool(`${run.loadError}\n${run.failures}\n${run.output ?? ""}`) : null;
+          // A test tool gone, or nothing on the new code got past setup (no test collected, a module not found): not a failing check.
+          const gone = run.loadError || run.passed === 0 ? (missingTool(`${run.loadError}\n${run.failures}\n${run.output ?? ""}`) ?? (!filesOnly ? setupOnly(`${run.failures}\n${run.output ?? ""}`) : null)) : null;
           if (gone) { warnings.push(`the checks could not run on the new code: ${gone}`); T.written = false; return code; }
           // A check that fails once and passes on a rerun is flaky: not evidence that the change is wrong, and not that it is
           // right either (a change that is wrong only some of the time looks exactly like this). Never READY on it: UNKNOWN.
@@ -530,7 +698,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             const again = await runAcceptance(croot.next, spec, o.signal, timeout);
             if (again.failed === 0 && !again.loadError && again.passed >= run.passed + run.failed) { flaky = run.failed; run = again; }
           }
-          T.list = parseTestOutcomes(run.output ?? "").filter((x) => !x.skipped && x.top !== false).slice(0, 25).map((x) => ({ name: x.name.replace(/^\[c\d+\]\s*/, "").replace(/^task:\s*/i, "").slice(0, 160), ok: !!x.ok }));
+          T.list = checkList(run.output ?? "", spec.path);
           T.passed = run.passed;
           T.failed = run.failed + (run.loadError && run.passed + run.failed === 0 ? 1 : 0);
           T.failedChecks = parseTestOutcomes(run.output ?? "").filter((x) => !x.ok && !x.skipped && x.top !== false).slice(0, 8).map((x) => ({ name: x.name.replace(/^\[c\d+\]\s*/, "").replace(/^task:\s*/i, ""), ...(x.failure?.expected ? { expected: trim(String(x.failure.expected), 160) } : {}), ...(x.failure?.actual !== undefined ? { actual: trim(String(x.failure.actual), 160) } : {}), ...(x.failure?.message && !x.failure.expected ? { message: trim(x.failure.message.split("\n").find((l) => l.trim()) ?? "", 200) } : {}) }));
@@ -544,7 +712,26 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
               const j = await judgeFailingChecks({ gateway: ck.client, model: ck.model, task: o.task, changes: c.changes.filter((x) => !looksSecret(x.path)).map((x) => ({ path: x.path, before: x.before, after: x.after ?? "" })), checksFile: draft.code, failureOutput: T.failures, passed: run.passed, failed: T.failed, signal: o.signal }).catch(() => null);
               if (j) { blame = j.verdict; why = j.reason; report.usage.modelCalls++; }
             }
-            if (blame === "test") push({ kind: "checks_suspect", summary: "a check written from the task fails, but on a second look the check itself looks wrong", evidence: trim(`${why}\n${T.failures}`, 1800), hint: "Review the failing check: it may over-reach. If the change is right, this is a false alarm." });
+            // The second look blames the check: one fresh, independent set of checks, still written from the task and the
+            // original code only, decides instead (measured on real pull requests: a quarter of the UNKNOWN results ended
+            // here). It must itself fail on the old code and pass on the new to count; anything else stays UNKNOWN.
+            if (blame === "test" && variant === 0 && process.env.APEX_REDRAFT !== "0") {
+              const T2 = blank(ck.model), r2: Reason[] = [];
+              // Only setup errors go to the fresh set (a module or file not found, the wrong folder, no tests collected):
+              // never the second look's reasoning or the values seen on the new code, which come from the change.
+              await checkWith(ck, T2, (r) => r2.push(r), 1, setupErrors(T.failures));
+              if (T2.written && !r2.length && T2.failedOnOldCode && T2.failed === 0 && T2.passed > 0) {
+                warnings.push(`a first set of checks had a check the second look judged wrong (${trim(why, 200)}); a fresh, independent set written from the task fails on the old code and passes on the new`);
+                Object.assign(T, T2);
+                return code;
+              }
+              // A fresh set that fails too does not block: it stays UNKNOWN, with what it found. Measured on real pull
+              // requests, blocking here added a false alarm (a check asserting a class the change never removed).
+              if (T2.written && r2.some((r) => r.kind === "check_failed")) warnings.push(`a fresh, independent set of checks written from the task also fails (${trim(T2.failures, 300)}); not counted against the change, since the first set was judged wrong`);
+            }
+            // File checks read text: they confirm what the task asked for, but a failing one never blocks on its own.
+            if (filesOnly && blame !== "test") push({ kind: "checks_suspect", summary: `${T.failed} file check${T.failed === 1 ? "" : "s"} written from the task ${T.failed === 1 ? "does" : "do"} not find what the task says the changed files must contain`, evidence: trim(T.failures, 1800), hint: "Read the failing checks: the change may miss part of the task, or the check may read the task too literally. File checks never block on their own." });
+            else if (blame === "test") push({ kind: "checks_suspect", summary: "a check written from the task fails, but on a second look the check itself looks wrong", evidence: trim(`${why}\n${T.failures}`, 1800), hint: "Review the failing check: it may over-reach. If the change is right, this is a false alarm." });
             else push({ kind: "check_failed", summary: `${T.failed} check${T.failed === 1 ? "" : "s"} written from the task ${T.failed === 1 ? "fails" : "fail"} on the new code`, evidence: trim(T.failures, 1800), hint: "Make the change satisfy the behaviour in the task; the failing check output shows what is expected." });
           } else if (flaky) {
             push({ kind: "checks_flaky", summary: `${flaky} check${flaky === 1 ? "" : "s"} written from the task failed on the new code once and passed on a rerun`, hint: "Either the check or the change is not deterministic. A change that is right only some of the time also looks like this, so review it by hand, or run verify again." });

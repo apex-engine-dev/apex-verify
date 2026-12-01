@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import os from "node:os";
 import test from "node:test";
 import { requestOnly } from "./index.js";
 
@@ -24,4 +25,44 @@ test("a fence line inside a Python triple-quoted string does not end the checks 
   assert.equal(checkCode("```python\n" + code + "```\n"), code.replace(/\n$/, ""));
   assert.equal(hasFencedBlock("```python\ndef test_md():\n    doc = \"\"\"\n```\ncode\n"), false, "still open: the fence is inside the string");
   assert.equal(checkCode("```js\nconst a = 1;\n```\nmore text"), "const a = 1;");
+});
+
+test("copyProject links a workspace package's own node_modules into the copy", async () => {
+  const fsm = await import("node:fs"); const os = await import("node:os"); const p = await import("node:path");
+  const { copyProject } = await import("./surgical.js");
+  const src = fsm.mkdtempSync(p.join(os.tmpdir(), "apex-nm-"));
+  fsm.mkdirSync(p.join(src, "packages/a/node_modules/dep"), { recursive: true });
+  fsm.writeFileSync(p.join(src, "packages/a/package.json"), "{}");
+  fsm.writeFileSync(p.join(src, "packages/a/node_modules/dep/index.js"), "");
+  const dest = p.join(fsm.mkdtempSync(p.join(os.tmpdir(), "apex-nmd-")), "c");
+  await copyProject(src, dest);
+  assert.ok(fsm.lstatSync(p.join(dest, "packages/a/node_modules")).isSymbolicLink());
+  assert.ok(fsm.existsSync(p.join(dest, "packages/a/node_modules/dep/index.js")));
+});
+
+test("dotnet test console output becomes TAP with pass and fail counts", async () => {
+  const { dotnetToTap } = await import("./test-runner.js");
+  const out = "  Passed Ns.ApexTaskCheck.Adds [3 ms]\n  Failed Ns.ApexTaskCheck.Subtracts [1 ms]\n  Error Message:\n   Assert.Equal() Failure\n";
+  const tap = dotnetToTap(out);
+  assert.match(tap, /^ok 1 - Adds$/m);
+  assert.match(tap, /^not ok 2 - Subtracts$/m);
+  assert.match(tap, /# pass 1\n# fail 1/);
+});
+
+test("a C project with a build file is detected as C when a compiler is here", async () => {
+  const fsm = await import("node:fs"); const os = await import("node:os"); const p = await import("node:path");
+  const { cLanguage } = await import("./test-runner.js");
+  const d = fsm.mkdtempSync(p.join(os.tmpdir(), "apex-c-"));
+  fsm.writeFileSync(p.join(d, "Makefile"), "all:\n");
+  fsm.mkdirSync(p.join(d, "src")); fsm.writeFileSync(p.join(d, "src/a.c"), "int f(void){return 1;}\n");
+  const lang = await cLanguage(d);
+  assert.ok(lang === "c" || lang === null); // null only where no C compiler is installed
+});
+
+test("setupOnly: setup failures with no assertion are setup errors; a real assertion failure is not", async () => {
+  const { setupOnly } = await import("./proof-gate.js");
+  assert.match(String(setupOnly("not ok 1 - x\n  Error: Cannot find module './addresses'\n")), /Cannot find module/);
+  assert.match(String(setupOnly("TAP version 13\n1..0\n")), /no test ran/);
+  assert.equal(setupOnly("not ok 1 - x\n  expected: 2\n  actual: 1\n  ENOENT somewhere\n"), null);
+  assert.equal(setupOnly("not ok 1 - adds\n  AssertionError: 1 == 2\n"), null);
 });

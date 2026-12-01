@@ -36,6 +36,7 @@ Output
   --quiet              no progress lines, just the report
 
 Harder to fool
+  --install            install the project's dependencies first if they are missing (lockfile, scripts off; on by default in GitHub Actions)
   --lock-tests         run your tests with the base versions of test files the change edited or deleted
   (shared defaults: a committed .apex-verify.json with provider, model, testCommand, timeout, lockTests; flags win)
   --sign-key <file>    sign the report (Ed25519). Make a key: --gen-key <file>. Check one: --check-report <file> --pub-key <base64>
@@ -58,11 +59,11 @@ const isCli = (p: string): p is CliKind => p === "claude-cli" || p === "gemini-c
 
 export interface VerifyCliArgs {
   task: string; dir: string; base?: string; diffFile?: string; model?: string; baseUrl: string; apiKey?: string; noModel: boolean; cli?: CliKind;
-  format: "text" | "json" | "markdown" | "sarif"; out?: string; markdownOut?: string; sarifOut?: string; jsonOut?: string; testCommand?: string[]; timeoutSec: number; quiet: boolean; standardCases: boolean; freshInputs: boolean; badgeOut?: string; lockTests: boolean; signKey?: string;
+  format: "text" | "json" | "markdown" | "sarif"; out?: string; markdownOut?: string; sarifOut?: string; jsonOut?: string; testCommand?: string[]; timeoutSec: number; quiet: boolean; standardCases: boolean; freshInputs: boolean; badgeOut?: string; lockTests: boolean; install: boolean; signKey?: string;
   secondModel?: string; secondBaseUrl?: string; secondApiKey?: string; secondCli?: CliKind;
 }
 
-const BOOL_FLAGS = new Set(["no-model", "quiet", "json", "standard-cases", "fresh-inputs", "lock-tests", "demo", "hook", "mcp", "help", "version", "any-key"]);
+const BOOL_FLAGS = new Set(["no-model", "quiet", "json", "standard-cases", "fresh-inputs", "lock-tests", "install", "demo", "hook", "mcp", "help", "version", "any-key"]);
 const VALUE_FLAGS = new Set(["task", "dir", "base", "diff", "model", "provider", "base-url", "api-key-env", "format", "out", "markdown-out", "sarif-out", "json-out", "test", "timeout", "second-model", "second-provider", "badge-out", "sign-key", "gen-key", "check-report", "pub-key"]);
 
 /** `--flag=value` becomes `--flag value` (split at the FIRST "="), `--boolean=false` is dropped, and everything after a bare `--` is the task. */
@@ -180,7 +181,7 @@ export function parseVerifyArgs(rawArgv: string[], env: NodeJS.ProcessEnv = proc
     ...(flags.get("sarif-out") ? { sarifOut: String(flags.get("sarif-out")) } : {}),
     ...(flags.get("json-out") ? { jsonOut: String(flags.get("json-out")) } : {}),
     ...(typeof test === "string" && test ? { testCommand: test.split(/\s+/) } : {}),
-    ...(secondModel && !noModel ? { secondModel, secondBaseUrl, secondApiKey } : {}), lockTests: flags.get("lock-tests") === true, ...(flags.get("sign-key") ? { signKey: String(flags.get("sign-key")) } : {}), ...(flags.get("badge-out") ? { badgeOut: String(flags.get("badge-out")) } : {}), freshInputs: flags.get("fresh-inputs") === true, timeoutSec: Number(flags.get("timeout")) || 90, quiet: flags.get("quiet") === true || fmt !== "text", standardCases: flags.get("standard-cases") === true,
+    ...(secondModel && !noModel ? { secondModel, secondBaseUrl, secondApiKey } : {}), lockTests: flags.get("lock-tests") === true, install: flags.get("install") === true, ...(flags.get("sign-key") ? { signKey: String(flags.get("sign-key")) } : {}), ...(flags.get("badge-out") ? { badgeOut: String(flags.get("badge-out")) } : {}), freshInputs: flags.get("fresh-inputs") === true, timeoutSec: Number(flags.get("timeout")) || 90, quiet: flags.get("quiet") === true || fmt !== "text", standardCases: flags.get("standard-cases") === true,
   };
 }
 
@@ -220,7 +221,7 @@ export async function runVerify(a: VerifyCliArgs, out: (s: string) => void = con
   const onSignal = () => ac.abort();
   process.once("SIGINT", onSignal); process.once("SIGTERM", onSignal);
   let report: Awaited<ReturnType<typeof verify>>;
-  try { report = await verify({ signal: ac.signal, dir: a.dir, task: a.task, base: a.base, diffFile: a.diffFile, checker, secondChecker, testCommand: a.testCommand, timeoutSec: a.timeoutSec, standardCases: a.standardCases, freshInputs: a.freshInputs, lockTests: a.lockTests, onProgress: a.quiet ? undefined : (l) => err(l) }); } finally { process.off("SIGINT", onSignal); process.off("SIGTERM", onSignal); }
+  try { report = await verify({ signal: ac.signal, dir: a.dir, task: a.task, base: a.base, diffFile: a.diffFile, checker, secondChecker, testCommand: a.testCommand, timeoutSec: a.timeoutSec, standardCases: a.standardCases, freshInputs: a.freshInputs, lockTests: a.lockTests, install: a.install, onProgress: a.quiet ? undefined : (l) => err(l) }); } finally { process.off("SIGINT", onSignal); process.off("SIGTERM", onSignal); }
   if (ac.signal.aborted) throw new Error("interrupted");
   if (a.signKey) report.signature = signReport(report, a.signKey);
   if (a.markdownOut) fs.writeFileSync(a.markdownOut, renderMarkdown(report) + "\n");

@@ -11,7 +11,7 @@ import path from "node:path";
  */
 
 export interface TestRunner {
-  kind: "node" | "npm" | "pytest" | "go" | "cargo" | "make" | "custom";
+  kind: "node" | "npm" | "pytest" | "go" | "cargo" | "make" | "cc" | "dotnet" | "custom";
   command: string[];
   /** Seconds one run may take before it counts as failed. */
   timeoutSec: number;
@@ -62,7 +62,7 @@ export function checkCommand(testCommand: string[], file: string): { run: string
   return null;
 }
 
-export type Framework = "vitest" | "jest" | "cargo" | "go";
+export type Framework = "vitest" | "jest" | "cargo" | "go" | "cc" | "dotnet";
 /** The project's own JavaScript test framework when it is Vitest or Jest (from package.json), else null: node:test and pytest need no help. */
 export async function detectFramework(root: string): Promise<Framework | null> {
   try {
@@ -74,7 +74,68 @@ export async function detectFramework(root: string): Promise<Framework | null> {
   } catch { /* no package.json */ }
   if (await fs.access(path.join(root, "Cargo.toml")).then(() => true, () => false)) return "cargo";
   if (await fs.access(path.join(root, "go.mod")).then(() => true, () => false)) return "go";
+  if (await dotnetTestProject(root)) return "dotnet";
+  if (await cLanguage(root)) return "cc";
   return null;
+}
+
+/** "c" or "cpp" when the project is C or C++ (sources near the top, a build file at the root) and a compiler is here; else null. */
+export async function cLanguage(root: string): Promise<"c" | "cpp" | null> {
+  const top = await fs.readdir(root).catch(() => [] as string[]);
+  if (!top.some((n) => /^(CMakeLists\.txt|Makefile|makefile|meson\.build|configure(\.ac)?|SConstruct|BUILD(\.bazel)?)$/.test(n))) return null;
+  let c = 0, cpp = 0;
+  const walk = async (d: string, depth: number): Promise<void> => {
+    if (depth > 3 || c + cpp > 400) return;
+    for (const e of await fs.readdir(path.join(root, d), { withFileTypes: true }).catch(() => [])) {
+      if (e.name.startsWith(".") || /^(node_modules|build|out|third_party|vendor|external|deps)$/.test(e.name)) continue;
+      const r = path.join(d, e.name);
+      if (e.isDirectory()) await walk(r, depth + 1);
+      else if (/\.(cc|cpp|cxx|hpp|hh|hxx)$/.test(e.name)) cpp++;
+      else if (/\.[ch]$/.test(e.name)) c++;
+    }
+  };
+  await walk("", 0);
+  if (!c && !cpp) return null;
+  const lang = cpp > 0 ? "cpp" : "c";
+  return (await canRun(lang === "cpp" ? "c++" : "cc", ["--version"])) ? lang : null;
+}
+
+/** The project's .NET test project (a .csproj that references xunit, NUnit or MSTest), relative to the root, when the dotnet SDK is here. */
+export async function dotnetTestProject(root: string): Promise<string | null> {
+  const found: string[] = [];
+  const walk = async (d: string, depth: number): Promise<void> => {
+    if (depth > 4 || found.length) return;
+    for (const e of await fs.readdir(path.join(root, d), { withFileTypes: true }).catch(() => [])) {
+      if (e.name.startsWith(".") || /^(node_modules|bin|obj|artifacts)$/.test(e.name)) continue;
+      const r = path.join(d, e.name);
+      if (e.isDirectory()) await walk(r, depth + 1);
+      else if (e.name.endsWith(".csproj") && /xunit|nunit|MSTest/i.test(await fs.readFile(path.join(root, r), "utf8").catch(() => ""))) { found.push(r); return; }
+    }
+  };
+  await walk("", 0);
+  if (!found.length || !(await canRun("dotnet", ["--version"]))) return null;
+  return found[0]!.split(path.sep).join("/");
+}
+
+/** A minimal TAP harness put in front of a C or C++ check file: check(name, condition) and apex_done(). */
+export const CC_HARNESS = `#include <stdio.h>
+static int apex_n = 0, apex_bad = 0;
+static void check(const char *name, int ok) { apex_n++; if (!ok) apex_bad++; printf("%sok %d - %s\\n", ok ? "" : "not ", apex_n, name); fflush(stdout); }
+static int apex_done(void) { printf("1..%d\\n# pass %d\\n# fail %d\\n", apex_n, apex_n - apex_bad, apex_bad); return apex_bad ? 1 : 0; }
+#line 1
+`;
+
+/** dotnet test's console lines ("  Passed Ns.Class.Method [3 ms]", "  Failed ...") as TAP lines. */
+export function dotnetToTap(output: string): string {
+  const lines: string[] = []; let n = 0, pass = 0, fail = 0;
+  const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
+  for (const m of plain.matchAll(/^\s*(Passed|Failed)\s+(\S+?)(?:\s+\[[^\]]*\])?\s*$/gm)) {
+    n++; const ok = m[1] === "Passed"; if (ok) pass++; else fail++;
+    lines.push(`${ok ? "" : "not "}ok ${n} - ${m[2]!.replace(/^.*ApexTaskCheck\./, "")}`);
+    if (!ok) { const after = plain.slice((m.index ?? 0) + m[0].length).split("\n").slice(1, 6).join("\n  "); lines.push(`  ---\n  ${after}\n  ...`); }
+  }
+  if (!n) return plain;
+  return `TAP version 13\n${lines.join("\n")}\n1..${n}\n# pass ${pass}\n# fail ${fail}\n`;
 }
 /** The Rust crate's name (for `use <name>::...` in an integration test), from Cargo.toml. */
 export async function cargoCrateName(root: string): Promise<string> {
@@ -126,6 +187,13 @@ export async function usesTypeScript(root: string): Promise<boolean> {
 export function frameworkCheckCommand(fw: Framework, file: string): string[] {
   if (fw === "go") { const d = path.posix.dirname(file); return ["go", "test", "-count=1", "-v", d === "." ? "." : "./" + d]; }
   if (fw === "cargo") return ["cargo", "test", "--test", path.posix.basename(file).replace(/\.rs$/, "")];
+  if (fw === "cc") {
+    // Every folder that holds a header goes on the include path; the check may #include a .c/.cpp source to reach its functions.
+    const cpp = /\.(cpp|cc)$/.test(file), out = file.replace(/\.[^.]+$/, "");
+    const inc = `$(find . -type f \\( -name '*.h' -o -name '*.hpp' -o -name '*.hh' \\) -not -path './.git/*' -not -path '*/node_modules/*' -not -path './build/*' 2>/dev/null | xargs -n1 dirname 2>/dev/null | sort -u | head -80 | sed 's/^/-I/')`;
+    return ["bash", "-c", `${cpp ? "c++ -std=c++17" : "cc -std=c11"} -w -I. ${inc} ${file} -o ${out} -lm && ./${out}`];
+  }
+  if (fw === "dotnet") return ["dotnet", "test", path.posix.dirname(file), "--nologo", "--filter", "FullyQualifiedName~ApexTaskCheck", "--logger", "console;verbosity=normal"];
   return fw === "vitest" ? ["npx", "--no-install", "vitest", "run", "--reporter=tap-flat", file] : ["npx", "--no-install", "jest", "--verbose", "--runTestsByPath", file];
 }
 /** libtest ("test name ... FAILED", panic text with left/right) as TAP lines, so check results are read the same way for every runner. */
@@ -225,6 +293,7 @@ export async function detectTestRunner(root: string, override?: string): Promise
   }
   if (await exists(path.join(root, "go.mod"))) return { kind: "go", command: ["go", "test", "-count=1", "-v", "./..."], timeoutSec: 240 };
   if (await exists(path.join(root, "Cargo.toml"))) return { kind: "cargo", command: ["cargo", "test"], timeoutSec: 300 };
+  if (await dotnetTestProject(root)) return { kind: "dotnet", command: ["dotnet", "test", "--nologo"], timeoutSec: 600 };
   if (await makeHasTest(root)) return { kind: "make", command: ["make", "test"], timeoutSec: 240 };
   return null;
 }
@@ -262,6 +331,11 @@ export function readTestOutput(output: string, errored: boolean): { passed: numb
     // go test -v: one "--- PASS: TestX (0.00s)" or "--- FAIL: TestX" per top-level test (subtests are indented and counted with them).
     for (const m of plain.matchAll(/^--- (PASS|FAIL): (\S+)/gm)) { if (m[1] === "PASS") passed++; else { failed++; names.push(m[2]!); } }
   }
+  if (!passed && !failed && /Failed:\s+\d+, Passed:\s+\d+/.test(plain)) {
+    // dotnet test: "Passed!  - Failed:     0, Passed:    12, Skipped: ..." once per test project.
+    for (const m of plain.matchAll(/Failed:\s+(\d+), Passed:\s+(\d+)/g)) { failed += Number(m[1]); passed += Number(m[2]); }
+    for (const m of plain.matchAll(/^\s*Failed\s+(\S+)(?:\s+\[[^\]]*\])?\s*$/gm)) names.push(m[1]!);
+  }
   if (!passed && !failed && /^test result: /m.test(plain)) {
     // cargo test (libtest): "test result: FAILED. 2 passed; 1 failed; ..." once per test binary.
     for (const m of plain.matchAll(/^test result: \w+\. (\d+) passed; (\d+) failed/gm)) { passed += Number(m[1]); failed += Number(m[2]); }
@@ -297,6 +371,9 @@ export async function checksOnlyRunner(root: string): Promise<TestRunner | null>
     for (const v of [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"].map((p) => path.join(root, p))) if (await exists(v)) { py = v; break; }
     if (await canRun(py, ["-m", "pytest", "--version"])) return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"], timeoutSec: 120 };
   }
+  // C/C++ and .NET: the checks are their own program or test class (see frameworkCheckCommand); compiling takes longer.
+  if (await dotnetTestProject(root)) return { kind: "dotnet", command: ["dotnet", "test"], timeoutSec: 300 };
+  if (await cLanguage(root)) return { kind: "cc", command: ["cc"], timeoutSec: 180 };
   return null;
 }
 

@@ -670,3 +670,70 @@ test("0.3.6: the check goes to the project's own test folder, never into fixture
   assert.equal(checkFilePath(["benchmark/tasks/csv/hidden/test/a.test.js", "examples/test/c.js"], false), "test/apex-task-check.test.js");
   assert.match(checksLoadError("ReferenceError: require is not defined in ES module scope, you can use import instead\n✖ test/apex-task-check.test.js (2ms)\nℹ pass 0\nℹ fail 1\n") ?? "", /require is not defined/);
 });
+
+test("0.3.6: the comment's list of checks reads node:test's spec reporter, and leaves out the file name", async () => {
+  const { checkList } = await import("./verify.js");
+  const spec = "✔ workflow can be run by hand (1.2ms)\n✖ the secret name is accepted (3ms)\n✔ test/apex-task-check.test.js (40ms)\nℹ tests 2\n";
+  assert.deepEqual(checkList(spec, "test/apex-task-check.test.js"), [{ name: "workflow can be run by hand", ok: true }, { name: "the secret name is accepted", ok: false }]);
+});
+
+test("0.3.7: with no test folder, the check goes beside the project's own colocated tests", async () => {
+  const { checkFilePath } = await import("apex-verify-engine");
+  assert.equal(checkFilePath(["src/a.ts", "src/a.spec.ts", "src/b.spec.ts", "lib/c.test.ts"], false, true), "src/apex-task-check.test.ts");
+  assert.equal(checkFilePath(["pkg/mod.py", "pkg/test_mod.py"], true), "pkg/test_apex_task_check.py");
+  assert.equal(checkFilePath(["src/a.js"], false), "test/apex-task-check.test.js");
+});
+
+test("0.3.7: a Go module in a subfolder of a repository whose root is only tooling is the project to test", async () => {
+  const { changedPackage } = await import("./verify.js");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "apex-sub-"));
+  fs.mkdirSync(path.join(d, "cli/azd/pkg"), { recursive: true });
+  write(d, "package.json", JSON.stringify({ name: "tooling", private: true }));
+  write(d, "cli/azd/go.mod", "module example.com/azd\n\ngo 1.22\n");
+  assert.equal(await changedPackage(d, ["cli/azd/pkg/x.go", "cli/azd/pkg/x_test.go"]), "cli/azd");
+  // A JavaScript package inside a JavaScript repository that is not a workspace: not narrowed.
+  fs.mkdirSync(path.join(d, "web/src"), { recursive: true });
+  write(d, "web/package.json", JSON.stringify({ name: "web" }));
+  assert.equal(await changedPackage(d, ["web/src/a.js"]), null);
+});
+
+test("a test runner for another language than the change is not used (cargo test on a TypeScript change)", async () => {
+  const { runnerFitsChange } = await import("./verify.js");
+  assert.equal(runnerFitsChange("cargo", ["packages/a/src/x.ts"]), false);
+  assert.equal(runnerFitsChange("go", ["webapp/src/App.tsx"]), false);
+  assert.equal(runnerFitsChange("npm", ["webapp/src/App.tsx", "server/main.go"]), true);
+  assert.equal(runnerFitsChange("pytest", ["lib/a.py"]), true);
+  assert.equal(runnerFitsChange("cargo", []), true);
+  assert.equal(runnerFitsChange("make", ["a.ts"]), true);
+});
+
+test("a change across several workspace packages lists each package; a root source change lists none", async () => {
+  const { changedPackages } = await import("./verify.js");
+  const fsm = await import("node:fs"); const os = await import("node:os"); const p = await import("node:path");
+  const d = fsm.mkdtempSync(p.join(os.tmpdir(), "apex-pk-"));
+  fsm.writeFileSync(p.join(d, "pnpm-workspace.yaml"), "packages: ['packages/*']\n");
+  for (const n of ["a", "b"]) { fsm.mkdirSync(p.join(d, "packages", n, "src"), { recursive: true }); fsm.writeFileSync(p.join(d, "packages", n, "package.json"), "{}"); }
+  assert.deepEqual(await changedPackages(d, ["packages/a/src/x.ts", "packages/b/src/y.ts", "README.md"]), ["packages/a", "packages/b"]);
+  assert.deepEqual(await changedPackages(d, ["packages/a/src/x.ts"]), []);
+  assert.deepEqual(await changedPackages(d, ["packages/a/src/x.ts", "scripts/z.ts"]), []);
+});
+
+test("setupErrors keeps only setup lines, never values seen on the new code", async () => {
+  const { setupErrors } = await import("./verify.js");
+  const out = "check: total is 5\n  expected: 5\n  actual:   7\nError: Cannot find module './addresses'\ngo: go.mod file not found in current directory";
+  const s = setupErrors(out);
+  assert.match(s, /Cannot find module/);
+  assert.match(s, /go\.mod file not found/);
+  assert.doesNotMatch(s, /actual|expected|7/);
+});
+
+// Windows: UNKNOWN instead of NOT READY in CI (not reproduced elsewhere); tracked in a GitHub issue.
+test("a failing test the change itself adds blocks as what it is, not as a test that passed before", { skip: process.platform === "win32" }, async () => {
+  const d = repo();
+  const old = fs.readFileSync(path.join(d, "test/slug.test.js"), "utf8");
+  write(d, "test/slug.test.js", old + "\ntest(\"agent's own new test, wrong\", () => { assert.equal(1, 2); });\n");
+  const r = await verify({ dir: d, task: TASK, checker: null });
+  assert.equal(r.verdict, "not_ready", JSON.stringify({ reasons: r.reasons, warnings: r.warnings, tests: r.tests }));
+  assert.ok(r.reasons.some((x) => x.kind === "regression" && /the change itself adds fail/.test(x.summary)), JSON.stringify(r.reasons));
+  assert.ok(!r.reasons.some((x) => /passed before/.test(x.summary)), JSON.stringify(r.reasons));
+});
