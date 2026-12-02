@@ -775,3 +775,23 @@ test("a change that edits only tests does not make existing tests a regression",
   const r = await verify({ dir: d, task: TASK, checker: null });
   assert.ok(!r.reasons.some((x) => x.kind === "regression"), JSON.stringify(r.reasons));
 });
+
+test("checks that all fail with one setup error on old and new code get a fresh set, told that error; a good fresh set gives READY", async () => {
+  const d = repo();
+  write(d, "src/slug.js", "export function slugify(s) { return String(s).toLowerCase().trim().replace(/\\s+/g, \"-\"); }\n");
+  const BROKEN = "```js\nimport { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { slugify } from \"../src/slug.js\";\nconst setup = () => { throw new Error(\"chart type bar is not registered\"); };\n" +
+    ["a b", "C D", "x y z"].map((s, i) => `test("case ${i}", () => { setup(); assert.equal(slugify(${JSON.stringify(s)}), ${JSON.stringify(s.toLowerCase().replace(/ /g, "-"))}); });`).join("\n") + "\n```";
+  const prompts: string[] = [];
+  const client: ModelClient = {
+    async *stream(req: any): AsyncIterable<ModelEvent> {
+      const text = JSON.stringify(req?.messages ?? req);
+      prompts.push(text);
+      const out = /could not be used, for this reason/.test(text) ? CHECKS : /Write one new test file/.test(text) ? BROKEN : "no verdict";
+      yield { type: "text-delta", text: out } as ModelEvent; yield { type: "done" } as ModelEvent;
+    },
+  };
+  const r = await verify({ dir: d, task: TASK, checker: { client, model: "m" }, cache: false });
+  assert.ok(prompts.some((p) => /could not be used, for this reason/.test(p) && /chart type bar is not registered/.test(p)), "the fresh set is told the setup error");
+  assert.equal(r.verdict, "ready", JSON.stringify([r.reasons, r.warnings]));
+  assert.ok(r.warnings.some((w) => /fresh, independent set/.test(w)));
+});

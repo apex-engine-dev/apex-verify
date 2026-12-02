@@ -878,7 +878,10 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
               const T2 = blank(ck.model), r2: Reason[] = [];
               // Only setup errors go to the fresh set (a module or file not found, the wrong folder, no tests collected):
               // never the second look's reasoning or the values seen on the new code, which come from the change.
-              await checkWith(ck, T2, (r) => r2.push(r), 1, setupErrors(T.failures));
+              // Plus any failure message the old code produced word for word too: it comes from the check's own setup,
+              // not from the change (measured: apexcharts, "chart type bar is not registered", which no setup pattern names).
+              const shared = [...new Set(nowMsgs.filter((m) => m && oldMsgs.includes(m)))].slice(0, 3).join("\n");
+              await checkWith(ck, T2, (r) => r2.push(r), 1, [setupErrors(T.failures), shared && `every failing check failed with this same error on the original code too: ${shared}`].filter(Boolean).join("\n"));
               if (T2.written && !r2.length && T2.failedOnOldCode && T2.failed === 0 && T2.passed > 0) {
                 warnings.push(`a first set of checks had a check the second look judged wrong (${trim(why, 200)}); a fresh, independent set written from the task fails on the old code and passes on the new`);
                 Object.assign(T, T2);
