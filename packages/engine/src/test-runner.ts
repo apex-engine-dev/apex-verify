@@ -289,7 +289,7 @@ export async function detectTestRunner(root: string, override?: string): Promise
     // a bare `python3` can be another Python without pytest (measured: run_tests said "0 passed, 1 failed").
     if (py === "python3" || py === "python") py = (await whichOnPath(process.platform === "win32" ? "python.exe" : py)) ?? py;
     // A lone test.py / tests.py at the root is not collected by pytest's default patterns: name it.
-    return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", ...(rootTestPy && !(await findFile(root, (name) => /^(test_.*|.*_test)\.py$/.test(name))) ? [rootTestPy] : [])], timeoutSec: 180 };
+    return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", "--continue-on-collection-errors", ...(rootTestPy && !(await findFile(root, (name) => /^(test_.*|.*_test)\.py$/.test(name))) ? [rootTestPy] : [])], timeoutSec: 180 };
   }
   if (await exists(path.join(root, "go.mod"))) return { kind: "go", command: ["go", "test", "-count=1", "-v", "./..."], timeoutSec: 240 };
   if (await exists(path.join(root, "Cargo.toml"))) return { kind: "cargo", command: ["cargo", "test"], timeoutSec: 300 };
@@ -369,7 +369,7 @@ export async function checksOnlyRunner(root: string): Promise<TestRunner | null>
   if (top.some((n) => n === "pyproject.toml" || n === "requirements.txt" || n === "setup.py" || /\.py$/.test(n)) || src.some((n) => /\.py$/.test(n))) {
     let py = process.platform === "win32" ? "python" : "python3";
     for (const v of [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"].map((p) => path.join(root, p))) if (await exists(v)) { py = v; break; }
-    if (await canRun(py, ["-m", "pytest", "--version"])) return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"], timeoutSec: 120 };
+    if (await canRun(py, ["-m", "pytest", "--version"])) return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", "--continue-on-collection-errors"], timeoutSec: 120 };
   }
   // C/C++ and .NET: the checks are their own program or test class (see frameworkCheckCommand); compiling takes longer.
   if (await dotnetTestProject(root)) return { kind: "dotnet", command: ["dotnet", "test"], timeoutSec: 300 };

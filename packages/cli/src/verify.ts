@@ -171,7 +171,7 @@ async function typecheckCommand(dir: string): Promise<{ file: string; args: stri
 }
 /** The type check runs project-defined commands, so it gets what the tests get: the scrubbed environment (no keys or tokens) and the sandbox where there is one. */
 /** Test files under `dir` (not changed by the change) that mention one of the changed code files by module name. */
-export async function relatedTestFiles(dir: string, changes: Array<{ path: string }>, max = 25): Promise<string[]> {
+export async function relatedTestFiles(dir: string, changes: Array<{ path: string }>, max = 25, py = false): Promise<string[]> {
   const changed = new Set(changes.map((x) => x.path.replace(/\\/g, "/")));
   const stems = [...new Set(changes.filter((x) => !isTestFile(x.path)).map((x) => path.basename(x.path).replace(/\.[^.]+$/, "")).filter((s) => s.length >= 4 && !/^(index|main|utils?|init|__init__|types?|config|common|helpers?)$/i.test(s)))];
   if (!stems.length) return [];
@@ -184,7 +184,7 @@ export async function relatedTestFiles(dir: string, changes: Array<{ path: strin
       if (e.name.startsWith(".") || e.name === "node_modules" || isJunkPath([e.name])) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) await walk(path.join(d, e.name), r, depth + 1);
-      else if (isTestFile(r) && !changed.has(r) && /\.(?:[cm]?[jt]sx?|py)$/.test(r)) { const t = await fs.readFile(path.join(d, e.name), "utf8").catch(() => ""); if (re.test(t)) out.push(r); }
+      else if (isTestFile(r) && !changed.has(r) && (py ? /\.py$/ : /\.[cm]?[jt]sx?$/).test(r)) { const t = await fs.readFile(path.join(d, e.name), "utf8").catch(() => ""); if (re.test(t)) out.push(r); }
     }
   };
   await walk(dir, "", 0);
@@ -572,7 +572,7 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
       const limit = Math.max(timeout, runner.timeoutSec ?? 0);
       const narrowable = /^(?:node|npx|pytest|jest|vitest|mocha)$|python/.test(path.basename(runner.command[0] ?? "")) && !(runner.command[0] !== "node" && !/python/.test(runner.command[0] ?? "") && runner.command.some((a) => /^(?:run|test)$/.test(a)));
       if (!multi && narrowable && (after as { seconds?: number }).seconds !== undefined && (after as { seconds: number }).seconds >= limit * 0.95 && process.env.APEX_SCOPE !== "0") {
-        const files = await relatedTestFiles(tdir.next, c.changes);
+        const files = await relatedTestFiles(tdir.next, c.changes, 25, /python|pytest/.test(runner.command.join(" ")));
         if (files.length) {
           scoped = [...runner.command, ...files];
           warnings.push(`the project's full test suite did not finish within ${limit}s, so only the ${files.length} test file${files.length === 1 ? "" : "s"} that mention${files.length === 1 ? "s" : ""} the changed code ran: ${files.slice(0, 4).join(", ")}${files.length > 4 ? ", ..." : ""}`);

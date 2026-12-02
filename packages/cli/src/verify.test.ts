@@ -694,6 +694,18 @@ test("the check goes where most of the project's tests are, named like them (rea
   assert.equal(checkFilePath(["lib/a.js", "test/a.test.js", "test/b.test.js", "test/c.test.js"], false), "test/apex-task-check.test.js");
 });
 
+test("a timed-out suite narrows to related test files in the runner's own language (real bug fix: openworker)", async () => {
+  const { relatedTestFiles } = await import("./verify.js");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "apex-rel-"));
+  fs.mkdirSync(path.join(d, "tests"), { recursive: true }); fs.mkdirSync(path.join(d, "gui"), { recursive: true });
+  write(d, "tests/test_provider.py", "from app.anthropic_provider import x\n");
+  write(d, "tests/test_other.py", "import os\n");
+  write(d, "gui/provider.test.ts", "import { anthropic_provider } from './a';\n");
+  const changes = [{ path: "app/anthropic_provider.py" }];
+  assert.deepEqual(await relatedTestFiles(d, changes, 25, true), ["tests/test_provider.py"]);
+  assert.deepEqual(await relatedTestFiles(d, changes, 25, false), ["gui/provider.test.ts"]);
+});
+
 test("0.3.7: a Go module in a subfolder of a repository whose root is only tooling is the project to test", async () => {
   const { changedPackage } = await import("./verify.js");
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "apex-sub-"));
