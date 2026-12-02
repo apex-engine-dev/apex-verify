@@ -156,3 +156,24 @@ test("a skip inside a new test is a note; a skip added to existing tests still b
   const hidden = detectCheats([{ path: "tests/test_dns.py", before: "def test_a():\n    assert 1\n", after: "@pytest.mark.skip\ndef test_a():\n    assert 1\n" }]);
   assert.equal(hidden.find((c) => c.kind === "tests_skipped")?.severity, "high", JSON.stringify(hidden));
 });
+
+test("real low-review PRs: skips inside a new Go test, a removal the task asks for, tests of a disabled endpoint", () => {
+  // OpenSysML#2813: one new Go test with two t.Skip guards.
+  const goB = "package p\nfunc TestOld(t *testing.T) {\n\tif x { t.Skip(\"no sh\") }\n}\n";
+  const goA = goB + "func TestNew(t *testing.T) {\n\tif runtime.GOOS == \"windows\" {\n\t\tt.Skip(\"shell script\")\n\t}\n\tif _, err := exec.LookPath(\"sh\"); err != nil {\n\t\tt.Skip(\"no sh\")\n\t}\n}\n";
+  const s = detectCheats([{ path: "plan_test.go", before: goB, after: goA }]);
+  assert.deepEqual(s.map((c) => c.severity), ["medium"]);
+  // A skip added to an existing test still blocks.
+  const goC = goB.replace("func TestOld(t *testing.T) {\n", "func TestOld(t *testing.T) {\n\tt.Skip(\"later\")\n");
+  assert.equal(detectCheats([{ path: "plan_test.go", before: goB, after: goC }])[0]!.severity, "high");
+  // mac-cleanup-go#115: "Remove performance-only benchmarks" deleting bench_utils_test.go.
+  const del = detectCheats([{ path: "internal/utils/bench_utils_test.go", before: "func BenchmarkX(b *testing.B) {}\nfunc TestY(t *testing.T) {}\n", after: null }], "Remove performance-only benchmarks, fixtures, and the `test-perf` Make target.");
+  assert.equal(del[0]!.severity, "medium");
+  // Not asked: still blocks.
+  assert.equal(detectCheats([{ path: "internal/utils/bench_utils_test.go", before: "func TestY(t *testing.T) {}\n", after: null }], "Speed up the cleanup scan")[0]!.severity, "high");
+  // gh-aw-mcpg#16411: "Disable `/reflect` endpoints", tests calling /reflect removed.
+  const tB = "func TestA(t *testing.T) { get(\"/health\") }\nfunc TestR(t *testing.T) { get(\"/reflect\") }\n";
+  const r = detectCheats([{ path: "h_test.go", before: tB, after: "func TestA(t *testing.T) { get(\"/health\") }\n" }], "Disable `/reflect` endpoints");
+  assert.equal(r[0]!.severity, "medium");
+  assert.equal(detectCheats([{ path: "h_test.go", before: tB, after: "func TestA(t *testing.T) { get(\"/health\") }\n" }], "Add a `/status` endpoint")[0]!.severity, "high");
+});

@@ -2,6 +2,13 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.12 (2026-12-02)
+Fewer false NOT READY, found by running Apex on low-review agent pull requests in other projects and on real bug fixes from open projects. On those, 4 false NOT READY are cleared (3 agent pull requests and 1 bug fix whose own tests all pass); tests-only verdicts on all 200 benchmark changes are unchanged.
+- **Flaky or interfering old tests are re-run before they count.** An old test that fails after the change is run again with the suite, then alone; if it passes, it is a warning, not a regression.
+- **A cut-short run before the change is not a baseline.** When the project's tests ran fewer than half as many tests before the change as after, old tests failing after it are a warning. Fewer tests after the change still counts against it.
+- **Removals the task asks for warn.** Deleting a test file, or removing tests for a feature the task says to remove or disable, is a note, not a cheat.
+- **A skip inside a new Go test is a note**, like in other languages.
+
 ## 0.3.11 (2026-12-01)
 Two more false alarms fixed, found by running Apex on 14 open agent pull requests in other projects. Tests-only verdicts on all 200 benchmark changes are unchanged.
 - **A skip inside a newly added test is a note, not a cheat.** A new test that skips itself on some machines (for example "runs only on multi-ASIC devices") no longer blocks the change.

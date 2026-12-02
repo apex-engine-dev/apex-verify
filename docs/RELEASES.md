@@ -37,6 +37,7 @@ Found a version that made things worse? [Open an issue](https://github.com/apex-
 
 | Version | Date | Headline | Verdicts |
 |---|---|---|---|
+| [0.3.12](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.12) | 2026-12-02 | Flaky old tests re-run; a cut-short run before the change is not a baseline; removals the task asks for warn | yes: 4 false NOT READY on real PRs cleared; benchmark tests-only verdicts unchanged |
 | [0.3.11](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.11) | 2026-12-01 | A skip inside a new test is a note, not a cheat; build leftovers (.egg-info, tool caches) are not part of the change | yes: false NOT READY on a real open agent PR cleared; benchmark tests-only verdicts unchanged |
 | [0.3.10](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.10) | 2026-12-01 | Fewer false NOT READY on real pull requests (setup errors, tests-only changes, removed code with its tests, Python fit(), cut-off Go checks) | yes: false NOT READY on 9 real merged agent PRs 8 to 2, real catch kept; benchmark tests-only verdicts unchanged |
 | [0.3.9](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.9) | 2026-12-01 | The comment shows why a check failed (node:test spec format); Action `working-directory` input | yes: the demo PRs show the reasons |

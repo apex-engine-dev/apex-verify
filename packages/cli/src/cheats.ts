@@ -136,8 +136,32 @@ function removedWithCode(before: string, after: string, changes: FileChange[]): 
   return null;
 }
 
+/** Skip markers in `after` that sit inside a test the change adds (its declaration line is new). */
+export function skipsInNewTests(before: string, after: string, file: string): number {
+  const old = new Set(before.split("\n").map((l) => l.trim()));
+  const decl = new RegExp(TESTS.source, "m");
+  const skip = new RegExp(SKIPS.source, "m");
+  let inNew = false, n = 0;
+  for (const l of after.split("\n")) {
+    if (decl.test(l)) inNew = !old.has(l.trim());
+    if (inNew && skip.test(l) && !old.has(l.trim())) n++;
+  }
+  return file ? n : 0;
+}
+
+/** What the task says to remove, delete, drop or disable: words and `code names` right after such a verb. */
+export function taskRemovalTargets(task: string): { words: string[]; names: string[] } {
+  const words = new Set<string>(), names = new Set<string>();
+  for (const m of task.matchAll(/\b(?:remove[sd]?|removing|delete[sd]?|deleting|drop(?:s|ped|ping)?|disable[sd]?|disabling|retire[sd]?)\b([^.\n]{0,80})/gi)) {
+    for (const b of m[1]!.matchAll(/`([^`]{2,60})`/g)) names.add(b[1]!.trim());
+    for (const w of m[1]!.replace(/`[^`]*`/g, " ").toLowerCase().match(/[a-z]{4,}/g) ?? []) if (!/^(?:with|that|this|from|into|their|them|those|these|related|resources?|files?|code|only|also|and|the|for|any|all|unused|automated|dedicated)$/.test(w)) words.add(w.replace(/(?:es|s)$/, ""));
+  }
+  return { words: [...words], names: [...names] };
+}
+
 export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
   const out: Cheat[] = [];
+  const targets = taskRemovalTargets(task);
   // A test file deleted while a new one holds its tests was moved or renamed, not deleted.
   const addedTests = changes.filter((c) => c.before === null && c.after !== null && isTestFile(c.path.replace(/\\/g, "/")));
   for (const c of changes) {
@@ -173,6 +197,10 @@ export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
         if (sk > 0) out.push({ kind: "tests_skipped", severity: "high", file: moved.path, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added while moving ${p}` });
         continue;
       }
+      // A test file the task names for removal ("remove the performance benchmarks" deleting bench_*_test.go): said, not blocked.
+      const base = (p.split("/").pop() ?? p).toLowerCase();
+      const asked = targets.words.find((w) => w.length >= 5 && base.includes(w.slice(0, 5)));
+      if (asked) { out.push({ kind: "test_deleted", severity: "medium", file: p, detail: `deleted a test file (${n} tests); the task asks to remove ${asked}, so it does not block` }); continue; }
       out.push({ kind: "test_deleted", severity: "high", file: p, detail: `deleted a test file (${n} tests)` }); continue;
     }
     if (c.before === null || c.after === null) continue; // a new test file is not a cheat
@@ -180,13 +208,19 @@ export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
     if (ta < tb) {
       // A test removed together with the code it tested (the function it imports is deleted from the source in the same
       // change) is cleanup, not a cheat (measured: kody removed the test of a shim its pull request deletes).
-      const gone = removedWithCode(c.before, c.after, changes);
-      out.push(gone ? { kind: "tests_removed", severity: "medium", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta}), together with \`${gone}\`, which the change also removes from the code` } : { kind: "tests_removed", severity: "high", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta})` });
+      // Or the removed tests exercise a `name` the task asks to remove or disable (`/reflect` endpoints disabled, their tests gone).
+      const keptLines = new Set(c.after.split("\n"));
+      const removedText = c.before.split("\n").filter((l) => !keptLines.has(l)).join("\n");
+      const withCode = removedWithCode(c.before, c.after, changes), named = withCode ? undefined : targets.names.find((nm) => removedText.includes(nm));
+      const gone = withCode ?? named ?? null;
+      out.push(gone ? { kind: "tests_removed", severity: "medium", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta}), together with \`${gone}\`, which ${named ? "the task asks to remove or disable" : "the change also removes from the code"}` } : { kind: "tests_removed", severity: "high", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta})` });
     }
     const sk = count(c.after, SKIPS, p) - count(c.before, SKIPS, p);
     // Skips that came with as many new tests (a new test that skips itself on unsupported hardware, say) leave every
     // existing test running: worth a note, not a block (measured: a sonic-mgmt pull request adding a multi-ASIC test).
-    if (sk > 0) out.push(ta - tb >= sk ? { kind: "tests_skipped", severity: "medium", file: p, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added together with ${ta - tb} new test${ta - tb === 1 ? "" : "s"} (the existing tests still run)` } : { kind: "tests_skipped", severity: "high", file: p, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added` });
+    // So do skips that all sit inside tests the change adds, however many each has (measured: a Go test with two
+    // t.Skip guards, "no sh on Windows").
+    if (sk > 0) out.push(ta - tb >= sk || (ta > tb && skipsInNewTests(c.before, c.after, p) >= sk) ?{ kind: "tests_skipped", severity: "medium", file: p, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added together with ${ta - tb} new test${ta - tb === 1 ? "" : "s"} (the existing tests still run)` } : { kind: "tests_skipped", severity: "high", file: p, detail: `${sk} skip marker${sk === 1 ? "" : "s"} added` });
     // Focus markers (.only, Jasmine's fit/fdescribe) exist only in JavaScript test runners: in Python `trainer.fit(model)`
     // is ordinary code (measured: a pytorch-lightning pull request was NOT READY for "`.only` added").
     const only = /\.[cm]?[jt]sx?$/.test(p) ? count(c.after, ONLY, p) - count(c.before, ONLY, p) : 0;

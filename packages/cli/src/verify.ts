@@ -574,7 +574,52 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
           for (let k = j - 1; k >= 0 && /^\s/.test(lines[k]!); k--) if (/^\s+✖ /.test(lines[k]!)) return true;
           return false;
         };
-        const fresh = [...failing(after.output, aOut.failedNames)].filter((n) => !was.has(n) && (!seenBefore.size || seenBefore.has(n)) && !(newFailing.length && onlySubtests(n)));
+        let fresh = [...failing(after.output, aOut.failedNames)].filter((n) => !was.has(n) && (!seenBefore.size || seenBefore.has(n)) && !(newFailing.length && onlySubtests(n)));
+        // A few old tests that newly fail may be flaky (timing, ports): run the new code's tests once more, and only the
+        // ones that fail again count (measured: a dsh-browser timing test "broke" on a change that never touched it).
+        if (fresh.length && fresh.length <= 5 && process.env.APEX_RERUN !== "0") {
+          const again = await runSide(c.next, tdir.next).catch(() => null);
+          if (again && again.passed + again.failed > 0) {
+            const still = failing(again.output, readTestOutput(again.output, again.exitCode !== 0).failedNames);
+            const flaky = fresh.filter((n) => !still.has(n));
+            if (flaky.length) { warnings.push(`${flaky.length} existing test${flaky.length === 1 ? "" : "s"} failed once after the change and passed on a rerun (flaky, not counted): ${flaky.slice(0, 3).join("; ").slice(0, 200)}`); fresh = fresh.filter((n) => still.has(n)); }
+          }
+          // Still failing in the full run: run the test files that hold them on their own. A test that passes alone, in a
+          // file the change did not touch, is broken by other tests running beside it, not by the change (measured: a
+          // dsh-browser timing test failed in every full run and passed alone on the old and new code, 4 of 4).
+          const cmd = runner!.command, solo = !multi && fresh.length && /^(?:node|npx|pytest|python3?|jest|vitest|mocha)$/.test(path.basename(cmd[0] ?? "")) && !cmd.some((a) => /^(?:run|test)$/.test(a) && cmd[0] !== "node");
+          if (solo) {
+            const files = new Set<string>();
+            const changed = new Set(c.changes.map((x) => x.path.replace(/\\/g, "/")));
+            const walk = async (d: string, rel: string, depth: number): Promise<void> => {
+              if (depth > 5 || files.size > 20) return;
+              for (const e of await fs.readdir(d, { withFileTypes: true }).catch(() => [])) {
+                if (e.name.startsWith(".") || e.name === "node_modules" || isJunkPath([e.name])) continue;
+                const r = rel ? `${rel}/${e.name}` : e.name;
+                if (e.isDirectory()) await walk(path.join(d, e.name), r, depth + 1);
+                else if (isTestFile(r) && !changed.has(r)) { const t = await fs.readFile(path.join(d, e.name), "utf8").catch(() => ""); if (fresh.some((n) => n.length > 8 && t.includes(n.slice(0, 60)))) files.add(r); }
+              }
+            };
+            await walk(tdir.next, "", 0);
+            if (files.size && files.size <= 5) {
+              const alone = await runTests(tdir.next, [...cmd, ...files], o.signal, Math.max(timeout, runner!.timeoutSec ?? 0)).catch(() => null);
+              if (alone && alone.passed > 0) {
+                const still = failing(alone.output, readTestOutput(alone.output, alone.exitCode !== 0).failedNames);
+                const ok = fresh.filter((n) => !still.has(n) && parseTestOutcomes(alone.output).some((t) => t.ok && t.name === n));
+                if (ok.length) { warnings.push(`${ok.length} existing test${ok.length === 1 ? "" : "s"} failed in the full run after the change but pass${ok.length === 1 ? "es" : ""} when run alone, in a file the change does not touch (other tests interfere; not counted): ${ok.slice(0, 3).join("; ").slice(0, 200)}`); fresh = fresh.filter((n) => !ok.includes(n)); }
+              }
+            }
+          }
+        }
+        // The suite ran very different numbers of tests before and after (measured: react-jsonschema-form 395 vs 12,714,
+        // dsh-browser 393 vs 248): the run before the change was cut short, so a name-by-name comparison is not trustworthy. Only that
+        // direction: fewer tests after the change is evidence against it (measured: a wrong benchmark change stops the suite early).
+        const nb = before.passed + before.failed, na = after.passed + after.failed;
+        const unstable = nb > 0 && na > 0 && nb < na * 0.5 && process.env.APEX_UNSTABLE !== "0";
+        if (unstable && (fresh.length || after.failed - newFailing.length > before.failed)) {
+          warnings.push(`the project's tests ran ${nb} tests before the change and ${na} after, so the run before the change was cut short; ${fresh.length || after.failed - newFailing.length - before.failed} test failure${(fresh.length || after.failed - newFailing.length - before.failed) === 1 ? "" : "s"} after the change ${fresh.length ? `(${fresh.slice(0, 3).join("; ").slice(0, 200)}) ` : ""}not counted`);
+          fresh = [];
+        }
         report.tests.newlyFailing = fresh;
         // The change's own new tests failing: usually the code is wrong (measured on the benchmark, tests only: 11 wrong
         // changes against 2 right ones whose new test was wrong). It blocks, said as what it is; a second look that
@@ -600,7 +645,7 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
           // Measured on real agent pull requests: a tests-only change "broke" 482 old tests (a missing build output, flaky runs).
           warnings.push(`${fresh.length || after.failed - before.failed} existing test${(fresh.length || after.failed - before.failed) === 1 ? "" : "s"} failed after the change, but the change edits no code, so it is not counted (the environment or a flaky test is more likely): ${fresh.slice(0, 3).join("; ").slice(0, 200)}`);
         }
-        else if (fresh.length || after.failed - newFailing.length > before.failed || couldNotRun) {
+        else if (fresh.length || (!unstable && after.failed - newFailing.length > before.failed) || couldNotRun) {
           reasons.push({
             kind: "regression",
             summary: couldNotRun ? "the project's tests no longer run" : `${fresh.length || after.failed - newFailing.length - before.failed} test${(fresh.length || after.failed - newFailing.length - before.failed) === 1 ? "" : "s"} that passed before now fail${fresh.length ? `: ${fresh.slice(0, 3).join(", ")}` : ""}`,
