@@ -100,12 +100,28 @@ async function ask(gw: ProofGateway, model: string, root: string, messages: Mode
 }
 
 /** Runs the checks on a copy of `root` as it is now. The project folder itself is never touched. */
-export async function runAcceptance(root: string, a: Pick<Acceptance, "path" | "code" | "run" | "py"> & { framework?: Framework; /** A monorepo's root node_modules, for a package copied on its own: linked one level up so hoisted dependencies resolve. */ hoist?: string }, signal?: AbortSignal, timeoutSec = 120): Promise<AcceptanceRun> {
+export async function runAcceptance(root: string, a: Pick<Acceptance, "path" | "code" | "run" | "py"> & { framework?: Framework; /** A monorepo's root node_modules, for a package copied on its own: linked one level up so hoisted dependencies resolve. */ hoist?: string; /** That package's folder in the repository: the whole repository is copied and the checks run inside it. */ pkg?: string }, signal?: AbortSignal, timeoutSec = 120): Promise<AcceptanceRun> {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "apex-proof-"));
   try {
-    const dir = path.join(scratch, "p");
-    await copyProject(root, dir);
-    if (a.hoist && fsSync.existsSync(a.hoist)) await fs.symlink(a.hoist, path.join(scratch, "node_modules"), "dir").catch(() => undefined);
+    let dir = path.join(scratch, "p");
+    if (a.hoist && a.pkg && process.env.APEX_MONO_COPY !== "0") {
+      // A workspace package: copy the whole repository and run inside the package, so what it reaches by ../ (a shared
+      // tsconfig.base.json, a root jest or vitest config) is there (measured: foam, "../../tsconfig.base.json not found",
+      // no checks). node_modules is never copied: the real ones are linked at the root and at every folder down to the package.
+      const rel = a.pkg.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      const repo = path.resolve(root, ...rel.split("/").map(() => ".."));
+      const real = path.dirname(a.hoist);
+      await copyProject(repo, path.join(scratch, "p"));
+      dir = path.join(scratch, "p", rel);
+      const segs = ["", ...rel.split("/").map((_, k, all) => all.slice(0, k + 1).join("/"))];
+      for (const sg of segs) {
+        const from = path.join(real, sg, "node_modules");
+        if (fsSync.existsSync(from)) await fs.symlink(from, path.join(scratch, "p", sg, "node_modules"), "dir").catch(() => undefined);
+      }
+    } else {
+      await copyProject(root, dir);
+      if (a.hoist && fsSync.existsSync(a.hoist)) await fs.symlink(a.hoist, path.join(scratch, "node_modules"), "dir").catch(() => undefined);
+    }
     await fs.mkdir(path.dirname(path.join(dir, a.path)), { recursive: true });
     await fs.writeFile(path.join(dir, a.path), a.framework === "cc" ? CC_HARNESS + a.code : a.framework ? a.code : selfExcludingChecks(a.code, a.py));
     // `npx --no-install vitest` looks only in the package's own node_modules/.bin; in a monorepo the tool is often
@@ -166,6 +182,7 @@ export async function draftAcceptance(o: { gateway: ProofGateway; model: string;
   /** Files the AI may not see (ignore rules, secret files): left out of the prompt. */ hidden?: (rel: string) => boolean;
   workspace?: Workspace; taskPack?: TaskPackProvider; engine?: EngineOptions;
   /** A monorepo's root node_modules when `root` is one workspace package (see runAcceptance). */ hoist?: string;
+  /** That package's folder relative to the repository root (see runAcceptance). */ pkg?: string;
   /** Told why no checks came back (the file never loaded, the test tool is missing, the answer held no tests). */ onFail?: (why: string) => void;
   /** Why an earlier set of checks for this task could not be used (its load error, or a second look's reason): told to the checker so the new set avoids it. Never the change itself. */ avoid?: string;
   /** File checks: the change edits no code (docs, config, CI, data), so the checks read the project's files with node:fs and assert what the task says they must contain. */ filesOnly?: boolean }): Promise<Acceptance | null> {
@@ -209,12 +226,12 @@ export async function draftAcceptance(o: { gateway: ProofGateway; model: string;
     const tests = countTests(next, cmd.py, fw ?? undefined);
     if (!next || !tests || (!cmd.py && !(fw === "cargo" ? /#\[test\]/.test(next) : fw === "go" ? /^func Test\w+\(/m.test(next) : fw === "cc" ? /\bcheck\s*\(/.test(next) : fw === "dotnet" ? /\[(?:Fact|Theory|Test|TestCase|TestMethod)\b/.test(next) : fw ? /\b(?:test|it)\(/.test(next) : /node:test/.test(next)))) { if (attempt === 0) { code = next; run = { passed: 0, failed: 0, loadError: "no tests in the answer", failures: "" }; continue; } return fail("the checker's answer held no tests"); }
     code = next.endsWith("\n") ? next : next + "\n";
-    run = await runAcceptance(o.root, { path: checkPath, code, run: cmd.run, py: cmd.py, ...(fw ? { framework: fw } : {}), ...(o.hoist ? { hoist: o.hoist } : {}) }, o.signal, o.timeoutSec);
+    run = await runAcceptance(o.root, { path: checkPath, code, run: cmd.run, py: cmd.py, ...(fw ? { framework: fw } : {}), ...(o.hoist ? { hoist: o.hoist, ...(o.pkg ? { pkg: o.pkg } : {}) } : {}) }, o.signal, o.timeoutSec);
     // The project's pytest settings name plugins that are not installed here (addopts = --benchmark-disable, -n auto):
     // run the check file without the project's addopts.
     if (cmd.py && !cmd.run.includes("addopts=") && /unrecognized arguments|no such option|error: argument/.test(`${run.loadError ?? ""}\n${run.failures}\n${run.output ?? ""}`)) {
       cmd.run = [...cmd.run.slice(0, -1), "-o", "addopts=", cmd.run[cmd.run.length - 1]!];
-      run = await runAcceptance(o.root, { path: checkPath, code, run: cmd.run, py: cmd.py, ...(o.hoist ? { hoist: o.hoist } : {}) }, o.signal, o.timeoutSec);
+      run = await runAcceptance(o.root, { path: checkPath, code, run: cmd.run, py: cmd.py, ...(o.hoist ? { hoist: o.hoist, ...(o.pkg ? { pkg: o.pkg } : {}) } : {}) }, o.signal, o.timeoutSec);
     }
     // The test tool itself is missing (dependencies not installed): no rewrite of the file can fix that, and a run
     // that never started is not a check failing on the old code.

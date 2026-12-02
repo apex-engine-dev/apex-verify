@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { detectTestRunner, readTestOutput } from "./index.js";
 import { parseTestOutcomes } from "./check-results.js";
-import { countTests, setupOnly } from "./proof-gate.js";
+import { countTests, setupOnly, runAcceptance } from "./proof-gate.js";
 
 const hasPytest = (() => { try { execFileSync("python3", ["-m", "pytest", "--version"], { stdio: "pipe" }); return true; } catch { return false; } })();
 
@@ -154,4 +154,15 @@ test("a runner that found no tests is setup, not a failing check", () => {
   const jest = "No tests found, exiting with code 1\nRun with `--passWithNoTests` to exit with code 0\nNo files found in /tmp/p.\nMake sure Jest's configuration does not exclude this directory.";
   assert.match(setupOnly(jest) ?? "", /no test ran/);
   assert.equal(setupOnly("not ok 1 - adds\n  AssertionError: expected 2 to equal 3"), null);
+});
+
+test("checks for a workspace package run inside a copy of the whole repository, so ../../ files are there", async () => {
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), "apex-mono-"));
+  await fs.mkdir(path.join(repo, "packages/a/test"), { recursive: true });
+  await fs.mkdir(path.join(repo, "node_modules"), { recursive: true });
+  await fs.writeFile(path.join(repo, "tsconfig.base.json"), "{}");
+  await fs.writeFile(path.join(repo, "packages/a/package.json"), JSON.stringify({ name: "a", type: "module" }));
+  const code = 'import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport fs from "node:fs";\nimport path from "node:path";\ntest("root config is there", () => { assert.ok(fs.existsSync(path.join(process.cwd(), "../../tsconfig.base.json"))); });\n';
+  const r = await runAcceptance(path.join(repo, "packages/a"), { path: "test/apex-task-check.test.js", code, run: ["node", "--test", "test/apex-task-check.test.js"], py: false, hoist: path.join(repo, "node_modules"), pkg: "packages/a" });
+  assert.equal(r.passed, 1, r.failures || r.loadError || "");
 });

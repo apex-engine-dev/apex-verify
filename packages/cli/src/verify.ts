@@ -824,7 +824,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         const key = sha(JSON.stringify([o.task, ck.model, o.standardCases === true, fresh, ...(variant ? [variant] : []), [...(await readTree(c.orig)).entries()].map(([p, t]) => [p, sha(t)])]));
         if (o.cache !== false) { draft = await readDraft(key, cr.command, ck.cacheSecret); if (draft) say("checks: reused from an earlier run on the same task and code"); }
         for (let i = 0; i < (o.attempts ?? 2) && !draft; i++) {
-          draft = await draftAcceptance({ hidden: looksSecret, gateway: seen, model: ck.model, root: croot.orig, task: o.task, testCommand: cr.command, ...(croot.hoist ? { hoist: croot.hoist } : {}), timeoutSec: timeout, signal: o.signal, standardCases: o.standardCases === true, freshInputs: fresh, filesOnly, ...(avoid ? { avoid } : {}), onFail: (w) => { draftWhy = w; } }).catch(() => null);
+          draft = await draftAcceptance({ hidden: looksSecret, gateway: seen, model: ck.model, root: croot.orig, task: o.task, testCommand: cr.command, ...(croot.hoist ? { hoist: croot.hoist, ...(pkgRel ? { pkg: pkgRel } : {}) } : {}), timeoutSec: timeout, signal: o.signal, standardCases: o.standardCases === true, freshInputs: fresh, filesOnly, ...(avoid ? { avoid } : {}), onFail: (w) => { draftWhy = w; } }).catch(() => null);
           if (!draft && /not installed|not on PATH/.test(draftWhy)) break;
           report.usage.modelCalls += draft?.calls ?? 1;
           if (draft && o.cache !== false) await writeDraft(key, draft, ck.cacheSecret);
@@ -835,7 +835,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
           T.written = true;
           code = draft.code;
           T.failedOnOldCode = draft.original.failed > 0 || !!draft.original.loadError;
-          const spec = { path: draft.path, code: draft.code, run: draft.run, py: draft.py, ...(draft.framework ? { framework: draft.framework } : {}), ...(croot.hoist ? { hoist: croot.hoist } : {}) };
+          const spec = { path: draft.path, code: draft.code, run: draft.run, py: draft.py, ...(draft.framework ? { framework: draft.framework } : {}), ...(croot.hoist ? { hoist: croot.hoist, ...(pkgRel ? { pkg: pkgRel } : {}) } : {}) };
           let run = await runAcceptance(croot.next, spec, o.signal, timeout);
           // The checks could not even start on the new code (a test tool went missing): that is not a failing check.
           // A test tool gone, or nothing on the new code got past setup (no test collected, a module not found): not a failing check.
