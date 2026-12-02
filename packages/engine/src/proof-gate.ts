@@ -38,7 +38,7 @@ export interface Acceptance {
   /** Set when the project's own framework (Vitest or Jest) runs the checks instead of node:test or pytest. */
   framework?: Framework;
   /** The checks on the code as it was before the change. */
-  original: { passed: number; failed: number; loadError: string | null };
+  original: { passed: number; failed: number; loadError: string | null; /** The run's output, cut to 30k characters. */ output?: string };
   tokens: { input: number; output: number };
   calls: number;
 }
@@ -57,15 +57,17 @@ export function checkFilePath(files: string[], py: boolean, ts = false, rust = f
   const dirs = [...new Set(files.map((f) => /^(.*\/)?tests?\//.exec(f)?.[0]).filter((d): d is string => !!d && !skip.test(d)))].sort((a, b) => a.split("/").length - b.split("/").length || a.length - b.length);
   // No test/ folder: beside the project's existing test files (colocated *.test.ts / *.spec.ts, or a __tests__ folder),
   // so a runner that only looks under its configured roots (jest "roots", vitest "include") finds the check.
-  let testDir = dirs[0];
-  if (!testDir) {
-    const own = files.filter((f) => !skip.test(f) && (py ? /(^|\/)(test_[^/]+|[^/]+_test)\.py$/.test(f) : /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f)));
-    const byDir = new Map<string, number>();
-    for (const f of own) { const d = f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : ""; byDir.set(d, (byDir.get(d) ?? 0) + 1); }
-    testDir = [...byDir.entries()].sort((a, b) => b[1] - a[1] || a[0].split("/").length - b[0].split("/").length)[0]?.[0];
-  }
+  // The folder holding most of the project's own test files, and their naming (*.spec.* or *.test.*): a runner that
+  // only looks under its configured roots or names (jest "roots", vitest "include": test/**/*.spec.ts) finds the check.
+  // Measured on real bug fixes: faker collects only *.spec.ts; OpenWA's jest looks only under src/.
+  const own = files.filter((f) => !skip.test(f) && (py ? /(^|\/)(test_[^/]+|[^/]+_test)\.py$/.test(f) : /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f)));
+  const byDir = new Map<string, number>();
+  for (const f of own) { const d = f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : ""; byDir.set(d, (byDir.get(d) ?? 0) + 1); }
+  const most = [...byDir.entries()].sort((a, b) => b[1] - a[1] || a[0].split("/").length - b[0].split("/").length)[0];
+  let testDir = most && most[1] >= 3 && process.env.APEX_CHECK_DIR !== "0" ? most[0] : dirs[0] ?? most?.[0];
   testDir ??= py ? "tests/" : "test/";
-  return py ? `${testDir}test_apex_task_check.py` : `${testDir}apex-task-check.test.${ts ? "ts" : "js"}`;
+  const spec = !py && own.filter((f) => /\.spec\./.test(f)).length > own.filter((f) => /\.test\./.test(f)).length;
+  return py ? `${testDir}test_apex_task_check.py` : `${testDir}apex-task-check.${spec ? "spec" : "test"}.${ts ? "ts" : "js"}`;
 }
 
 /** File checks, for a change with no code in it: what the task says the files must contain, read with node:fs. */
@@ -81,6 +83,7 @@ export function acceptancePrompt(task: string, checkPath: string, py: boolean, s
   const testDir = path.posix.dirname(checkPath) + "/";
   return `<task>\n${task}\n</task>\n\nDo not solve the task. Write one new test file, ${checkPath}, with ${py ? "pytest (plain assert; import the project's modules the way its code is laid out, adding the project folder to sys.path from the test file's location when needed)" : framework === "vitest" ? "vitest (import { test, expect } from \"vitest\"; import the project's modules the way its existing tests do, without a file extension for TypeScript)" : framework === "go" ? `Go's testing package (package ${goPkg || "main"}, the same package as the code under test so it needs no import; func TestXxx(t *testing.T) with t.Errorf("got %v, want %v", got, want); only the standard library)` : framework === "cargo" ? `Rust's built-in test framework (an integration test: #[test] functions, assert_eq!; import the crate with \`use ${crate || "the_crate"}::...;\` and only its public items; no external crates)` : framework === "jest" ? "jest (use the global test and expect; import the project's modules the way its existing tests do)" : framework === "cc" ? (checkPath.endsWith(".c") ? "C" : "C++") + " (a program with int main(void): call check(\"what it tests\", condition) once per test, then return apex_done(); check and apex_done are already defined, do not define them. #include the project's headers by name; the check is compiled on its own and nothing else is linked, so for every function you call, #include the .c/.cpp source file that defines it, by its path from the project root (a header alone does not link). Only the standard library; no test framework)" : framework === "dotnet" ? "C# with the test framework the project's test project already uses (xunit, NUnit or MSTest): one public class ApexTaskCheck in its own namespace, one test method per test, using the project's real types" : "node:test and node:assert"}, that a correct change must pass. Import with paths relative to ${testDir}.\n` +
     "1. One test for each behaviour the task states (each rule, condition, value, order, format, error).\n" +
+    "   Where the behaviour must hold in more than one place (each engine, provider, backend, endpoint, command, or path such as streaming and non-streaming, sync and async, every model of a family the task lists), one test per place, each calling that place: a change fixed in only some of them must fail.\n" +
     "2. One test for each edge case those rules decide: empty or missing input, boundaries, invalid values, repeated or mixed cases, exact output format where the task states it.\n" +
     "3. One or two tests that pin nearby behaviour that works today and that the task does not change.\n" +
     "Test only what the task states; never a rule it does not state, and never the opposite of one it states. Prefer assertions that need no guessed exact value (an order between two items, a property every item has, a shape, a count, \"does not throw\"); use exact values only where the task or the code fixes them. Use the project's real function and file names. Call the code; never assert on the source text of a code file (a regex over .ts/.js/.py/.go source rejects correct code written another way)." +
@@ -225,7 +228,7 @@ export async function draftAcceptance(o: { gateway: ProofGateway; model: string;
   }
   if (!run || !code) return fail("no usable check file");
   if (run.loadError && !expected(run.loadError)) return fail(`the check file did not load on the project: ${run.loadError.split("\n")[0]!.slice(0, 200)}`);
-  return { path: checkPath, code, run: cmd.run, py: cmd.py, ...(fw ? { framework: fw } : {}), original: { passed: run.passed, failed: run.failed, loadError: run.loadError }, tokens, calls };
+  return { path: checkPath, code, run: cmd.run, py: cmd.py, ...(fw ? { framework: fw } : {}), original: { passed: run.passed, failed: run.failed, loadError: run.loadError, output: (run.output ?? "").slice(-30000) }, tokens, calls };
 }
 
 /**

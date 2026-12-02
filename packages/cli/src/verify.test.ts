@@ -679,9 +679,19 @@ test("0.3.6: the comment's list of checks reads node:test's spec reporter, and l
 
 test("0.3.7: with no test folder, the check goes beside the project's own colocated tests", async () => {
   const { checkFilePath } = await import("apex-verify-engine");
-  assert.equal(checkFilePath(["src/a.ts", "src/a.spec.ts", "src/b.spec.ts", "lib/c.test.ts"], false, true), "src/apex-task-check.test.ts");
+  assert.equal(checkFilePath(["src/a.ts", "src/a.spec.ts", "src/b.spec.ts", "lib/c.test.ts"], false, true), "src/apex-task-check.spec.ts");
   assert.equal(checkFilePath(["pkg/mod.py", "pkg/test_mod.py"], true), "pkg/test_apex_task_check.py");
   assert.equal(checkFilePath(["src/a.js"], false), "test/apex-task-check.test.js");
+});
+
+test("the check goes where most of the project's tests are, named like them (real bug fixes: faker, OpenWA)", async () => {
+  const { checkFilePath } = await import("apex-verify-engine");
+  // faker: vitest collects only test/**/*.spec.ts
+  assert.equal(checkFilePath(["src/a.ts", "test/a.spec.ts", "test/b.spec.ts", "test/c.spec.ts", "test/scripts/x.spec.ts"], false, true), "test/apex-task-check.spec.ts");
+  // OpenWA: jest roots is src/ (colocated *.spec.ts); test/ holds only a few e2e tests
+  assert.equal(checkFilePath(["src/m/a.ts", "src/m/a.spec.ts", "src/m/b.spec.ts", "src/m/c.spec.ts", "src/m/d.spec.ts", "test/app.e2e-spec.ts"], false, true), "src/m/apex-task-check.spec.ts");
+  // a project with a test/ folder of *.test.js keeps the old place and name
+  assert.equal(checkFilePath(["lib/a.js", "test/a.test.js", "test/b.test.js", "test/c.test.js"], false), "test/apex-task-check.test.js");
 });
 
 test("0.3.7: a Go module in a subfolder of a repository whose root is only tooling is the project to test", async () => {
