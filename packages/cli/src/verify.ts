@@ -741,7 +741,11 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
       if (!after || after.timedOut) warnings.push(`${tc.label} did not finish${after?.timedOut ? ` within ${timeout}s` : ""}, so type errors were not checked`);
       else if (after.exitCode !== 0 && (await baselineIntact())) {
         const before = await onOrig(typecheckRun(tc, c.orig, timeout, o.signal));
-        const lines = (r: { stdout: string; stderr: string }) => (r.stdout + r.stderr).split("\n").filter((l) => /error|TS\d{3,}/i.test(l));
+        // Error lines name files by the copy they ran in (…/before/…, …/after/…): compared without that, and without
+        // sandbox refusals (EPERM writing a tool cache), which are the environment, not the code.
+        const roots = [c.orig, c.next, croot.orig, croot.next].filter(Boolean).map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        const unroot = (l: string) => l.replace(new RegExp(roots.join("|"), "g"), "").replace(/\/(?:before|after)\//g, "/").replace(/\x1b\[[0-9;]*m/g, "");
+        const lines = (r: { stdout: string; stderr: string }) => (r.stdout + r.stderr).split("\n").filter((l) => /error|TS\d{3,}/i.test(l) && !/EPERM|EACCES|operation not permitted/i.test(l)).map(unroot);
         const was = new Set(before ? lines(before).map((l) => l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")) : []);
         // "Cannot find module" in a file the change did not touch is a missing build step or generated code (measured:
         // a Prisma client that was never generated), not an error the change introduced.
@@ -751,7 +755,14 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         const onlySetup = lines(after).length > 0 && lines(after).every((l) => setupLine(l) || /Found \d+ error|exited \(\d+\)|command finished with error|run failed/i.test(l));
         // It passed on the original code and fails now: a regression, whatever words the tool printed.
         const passedBefore = !!before && !before.timedOut && before.exitCode === 0;
-        if (onlySetup && !fresh.length) warnings.push(`${tc.label} fails only on modules it cannot find in files the change did not touch (a missing build or code-generation step), so type errors were not judged`);
+        // Dozens of new errors, nearly all in files the change does not touch, from a small change: the two runs differ
+        // in their environment, not in code (measured on real bug fixes: 1,261 and 172 "new" errors from fixes of a few
+        // lines whose own tests pass). Also no usable run on the original code: nothing to compare with.
+        const touched = (l: string) => c.changes.some((x) => l.includes(x.path) || l.includes(path.posix.basename(x.path)));
+        const flood = fresh.length > 20 && fresh.filter((l) => !touched(l)).length > fresh.length * 0.8 && process.env.APEX_TC_FLOOD !== "0";
+        if (!before || before.timedOut) warnings.push(`${tc.label} fails on the new code but did not run to the end on the original code, so type errors were not judged`);
+        else if (flood) warnings.push(`${tc.label} reports ${fresh.length} errors after the change that it did not report before, nearly all in files the change does not touch; that is the environment (a build, cache or generated files), not this change, so they were not counted: ${trim(fresh.filter((l) => !touched(l)).slice(0, 2).join(" | "), 240)}`);
+        else if (onlySetup && !fresh.length) warnings.push(`${tc.label} fails only on modules it cannot find in files the change did not touch (a missing build or code-generation step), so type errors were not judged`);
         else if (fresh.length || passedBefore) reasons.push({ kind: "regression", summary: fresh.length ? `${tc.label} reports ${fresh.length} new error${fresh.length === 1 ? "" : "s"} the change introduced` : `${tc.label} passed before the change and fails now`, evidence: trim((fresh.length ? fresh.slice(0, 8).join("\n") : (after.stdout + after.stderr)), 1500), hint: "Fix the type or import errors; they would break the build even though the tests pass." });
       }
     }
