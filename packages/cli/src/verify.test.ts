@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { ModelClient, ModelEvent } from "apex-verify-engine";
-import { verify } from "./verify.js";
+import { verify, typeErrorLines } from "./verify.js";
 import { parseVerifyArgs } from "./verify-cmd.js";
 import { renderBadge, renderMarkdown, renderSarif, renderText, exitCode } from "./report.js";
 import { lastUserPrompt } from "./hook.js";
@@ -794,4 +794,9 @@ test("checks that all fail with one setup error on old and new code get a fresh 
   assert.ok(prompts.some((p) => /could not be used, for this reason/.test(p) && /chart type bar is not registered/.test(p)), "the fresh set is told the setup error");
   assert.equal(r.verdict, "ready", JSON.stringify([r.reasons, r.warnings]));
   assert.ok(r.warnings.some((w) => /fresh, independent set/.test(w)));
+});
+
+test("type-check output: summary-table rows and file names with 'Error' in them are not error lines", () => {
+  const out = ["src/a.ts:3:5 - error TS2322: Type 'string' is not assignable to type 'number'.", "", "Found 1 error in src/a.ts:3", "", "Errors  Files", "     1  packages/ui/src/ErrorBoundary.tsx:3", "src/ErrorBoundary.tsx(4,1): error TS1005: ';' expected."].join("\n");
+  assert.deepEqual(typeErrorLines(out), ["src/a.ts:3:5 - error TS2322: Type 'string' is not assignable to type 'number'.", "Found 1 error in src/a.ts:3", "src/ErrorBoundary.tsx(4,1): error TS1005: ';' expected."]);
 });

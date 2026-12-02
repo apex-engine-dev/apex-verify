@@ -22,6 +22,17 @@ export function setupErrors(out: string): string {
   return [...new Set(out.split("\n").filter((l) => re.test(l)).map((l) => l.trim().replace(/\/(?:private\/)?(?:var|tmp)\/[^\s'"]+\/(?:p|n|o)\//g, "")))].slice(0, 8).join("\n").slice(0, 1200);
 }
 
+/** The lines of a type-checker's output that report an error. "error" must be a word or the line must carry a TS code:
+ *  a file named ErrorBoundary.tsx in tsc's closing "Errors  Files" table is not an error (measured: qiankun, blocked for
+ *  "1  packages/.../ErrorBoundary.tsx:3", a summary row whose count changed). Sandbox refusals are the environment. */
+export function typeErrorLines(out: string): string[] {
+  return out.split("\n").filter((l) => {
+    const t = l.replace(/\x1b\[[0-9;]*m/g, "");
+    if (/^\s*Errors\s+Files\s*$/.test(t) || /^\s*\d+\s+\S+:\d+\s*$/.test(t)) return false;
+    return /\berror\b|\bTS\d{3,}\b/i.test(t) && !/EPERM|EACCES|operation not permitted/i.test(t);
+  });
+}
+
 /** Whether a test runner of this kind can say anything about changed source files (no source changed: any runner). */
 export function runnerFitsChange(kind: TestRunner["kind"], changedSrc: string[]): boolean {
   if (!changedSrc.length || kind === "make" || kind === "custom") return true;
@@ -748,7 +759,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         // An error inside an installed package's own typings (node_modules) is the installed versions, not this change
         // (measured: qiankun, vite and rolldown typings clashing after an install, counted as 5 new errors of a fix).
         const thirdParty = (l: string) => process.env.APEX_TC_DEPS !== "0" && /^\s*(?:\S+:typecheck: )?\S*node_modules\//.test(l.replace(/\x1b\[[0-9;]*m/g, ""));
-        const lines = (r: { stdout: string; stderr: string }) => (r.stdout + r.stderr).split("\n").filter((l) => /error|TS\d{3,}/i.test(l) && !/EPERM|EACCES|operation not permitted/i.test(l) && !thirdParty(l)).map(unroot);
+        const lines = (r: { stdout: string; stderr: string }) => typeErrorLines(r.stdout + r.stderr).filter((l) => !thirdParty(l)).map(unroot);
         const was = new Set(before ? lines(before).map((l) => l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")) : []);
         // "Cannot find module" in a file the change did not touch is a missing build step or generated code (measured:
         // a Prisma client that was never generated), not an error the change introduced.
