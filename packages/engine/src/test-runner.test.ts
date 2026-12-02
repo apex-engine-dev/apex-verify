@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { detectTestRunner, readTestOutput } from "./index.js";
 import { parseTestOutcomes } from "./check-results.js";
+import { countTests } from "./proof-gate.js";
 
 const hasPytest = (() => { try { execFileSync("python3", ["-m", "pytest", "--version"], { stdio: "pipe" }); return true; } catch { return false; } })();
 
@@ -143,4 +144,8 @@ test("vitest tap: a nested error map gives its message, not 'name: \"Error\"'", 
   ].join("\n");
   const [r] = parseTestOutcomes(out);
   assert.equal(r?.failure?.message, 'ApexCharts: chart type "bar" is not registered.');
+});
+
+test("a Python check file of async tests holds tests", () => {
+  assert.equal(countTests("import pytest\n\n@pytest.mark.asyncio\nasync def test_a():\n    assert 1\n\nclass T:\n    async def test_b(self):\n        pass\n", true), 2);
 });

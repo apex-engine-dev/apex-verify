@@ -206,7 +206,7 @@ export async function draftAcceptance(o: { gateway: ProofGateway; model: string;
     const text = await ask(o.gateway, o.model, o.root, prompt, o.signal, tokens).catch(() => "");
     if (!text.trim()) return fail("the checker gave no answer");
     const next = checkCode(text);
-    const tests = (next.match(cmd.py ? /^\s*def test_/gm : fw === "cargo" ? /#\[test\]/g : fw === "go" ? /^func Test\w+\(/gm : fw === "cc" ? /\bcheck\s*\(\s*"/g : fw === "dotnet" ? /\[(?:Fact|Theory|Test|TestCase|TestMethod)\b/g : /(?:^|[^\w.])(?:test|it|t)\s*\(\s*["'`]/gm) ?? []).length;
+    const tests = countTests(next, cmd.py, fw ?? undefined);
     if (!next || !tests || (!cmd.py && !(fw === "cargo" ? /#\[test\]/.test(next) : fw === "go" ? /^func Test\w+\(/m.test(next) : fw === "cc" ? /\bcheck\s*\(/.test(next) : fw === "dotnet" ? /\[(?:Fact|Theory|Test|TestCase|TestMethod)\b/.test(next) : fw ? /\b(?:test|it)\(/.test(next) : /node:test/.test(next)))) { if (attempt === 0) { code = next; run = { passed: 0, failed: 0, loadError: "no tests in the answer", failures: "" }; continue; } return fail("the checker's answer held no tests"); }
     code = next.endsWith("\n") ? next : next + "\n";
     run = await runAcceptance(o.root, { path: checkPath, code, run: cmd.run, py: cmd.py, ...(fw ? { framework: fw } : {}), ...(o.hoist ? { hoist: o.hoist } : {}) }, o.signal, o.timeoutSec);
@@ -244,3 +244,9 @@ export function setupOnly(out: string): string | null {
   return m ? m[0].trim().slice(0, 240) : null;
 }
 
+
+/** How many tests a check file holds, by its framework. Python counts async tests too (measured: aiohttp, LangBot, whose
+ *  checks were all \`async def test_\` and read as "no tests"). */
+export function countTests(code: string, py: boolean, fw?: string): number {
+  return (code.match(py ? /^\s*(?:async\s+)?def test_/gm : fw === "cargo" ? /#\[test\]/g : fw === "go" ? /^func Test\w+\(/gm : fw === "cc" ? /\bcheck\s*\(\s*"/g : fw === "dotnet" ? /\[(?:Fact|Theory|Test|TestCase|TestMethod)\b/g : /(?:^|[^\w.])(?:test|it|t)\s*\(\s*["'`]/gm) ?? []).length;
+}
