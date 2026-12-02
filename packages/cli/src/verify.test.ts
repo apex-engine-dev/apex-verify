@@ -805,3 +805,13 @@ test("ts-jest config warnings are dropped from failure evidence", () => {
   const out = "ts-jest[config] (WARN) \x1b[94mmessage\x1b[0m TS151002: Using hybrid module kind\n  ● sanitizes host › keeps dots\n    expect(received).toBe(expected)";
   assert.equal(stripToolNoise(out), "  ● sanitizes host › keeps dots\n    expect(received).toBe(expected)");
 });
+
+test("a test the change adds that fails once and passes on a rerun is flaky, not a regression", async () => {
+  const d = repo();
+  const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "apex-vt-flaky-")), "ran");
+  write(d, "src/slug.js", "export function slugify(s) { return String(s).toLowerCase().trim().replace(/\\s+/g, \"-\"); }\n");
+  write(d, "test/flaky.test.js", `import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport fs from "node:fs";\ntest("new flaky", () => { if (!fs.existsSync(${JSON.stringify(marker)})) { fs.writeFileSync(${JSON.stringify(marker)}, "1"); assert.fail("first run"); } });\n`);
+  const r = await verify({ dir: d, task: TASK, checker: { client: fake(), model: "m" }, cache: false });
+  assert.equal(r.verdict, "ready", JSON.stringify([r.reasons, r.warnings]));
+  assert.ok(r.warnings.some((w) => /the change adds failed once and passed on a rerun/.test(w)));
+});

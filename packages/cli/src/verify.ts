@@ -615,7 +615,8 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
         const codeTouched = c.changes.some((x) => !isTestFile(x.path) && /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|cs|c|cc|cpp|h|hpp|rb|php|swift|vue|svelte)$/i.test(x.path));
         const baselineBroken0 = (b: { passed: number; failed: number }) => b.passed === 0 && b.failed > 0;
         const afterOutcomes = parseTestOutcomes(after.output);
-        const newFailing = seenBefore.size ? afterOutcomes.filter((t) => !t.ok && !t.skipped && !seenBefore.has(t.name)).map((t) => t.name) : [];
+        let flakyNew = 0;
+        let newFailing = seenBefore.size ? afterOutcomes.filter((t) => !t.ok && !t.skipped && !seenBefore.has(t.name)).map((t) => t.name) : [];
         const onlySubtests = (n: string) => {
           const lines = after.output.split("\n"), i = lines.findIndex((l) => /^\s*not ok \d+ - /.test(l) && l.replace(/^\s*not ok \d+ - /, "").trim() === n);
           if (i >= 0) return /subtests? failed|subtestsFailed/i.test(lines.slice(i, i + 8).join("\n"));
@@ -668,14 +669,24 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
         // direction: fewer tests after the change is evidence against it (measured: a wrong benchmark change stops the suite early).
         const nb = before.passed + before.failed, na = after.passed + after.failed;
         const unstable = nb > 0 && na > 0 && nb < na * 0.5 && process.env.APEX_UNSTABLE !== "0";
-        if (unstable && (fresh.length || after.failed - newFailing.length > before.failed)) {
-          warnings.push(`the project's tests ran ${nb} tests before the change and ${na} after, so the run before the change was cut short; ${fresh.length || after.failed - newFailing.length - before.failed} test failure${(fresh.length || after.failed - newFailing.length - before.failed) === 1 ? "" : "s"} after the change ${fresh.length ? `(${fresh.slice(0, 3).join("; ").slice(0, 200)}) ` : ""}not counted`);
+        if (unstable && (fresh.length || after.failed - newFailing.length - flakyNew > before.failed)) {
+          warnings.push(`the project's tests ran ${nb} tests before the change and ${na} after, so the run before the change was cut short; ${fresh.length || after.failed - newFailing.length - flakyNew - before.failed} test failure${(fresh.length || after.failed - newFailing.length - flakyNew - before.failed) === 1 ? "" : "s"} after the change ${fresh.length ? `(${fresh.slice(0, 3).join("; ").slice(0, 200)}) ` : ""}not counted`);
           fresh = [];
         }
         report.tests.newlyFailing = fresh;
         // The change's own new tests failing: usually the code is wrong (measured on the benchmark, tests only: 11 wrong
         // changes against 2 right ones whose new test was wrong). It blocks, said as what it is; a second look that
         // blames the new test makes it UNKNOWN.
+        // A test the change adds that fails once may be flaky too (measured: aiohttp, a new proxy test erroring at setup with
+        // "no running event loop" from a test plugin, passing on the next run): rerun, and only one that fails again counts.
+        if (newFailing.length && newFailing.length <= 5 && process.env.APEX_RERUN !== "0") {
+          const again = await runSide(c.next, tdir.next).catch(() => null);
+          if (again && again.passed + again.failed > 0) {
+            const still = failing(again.output, readTestOutput(again.output, again.exitCode !== 0).failedNames);
+            const flaky = newFailing.filter((n) => !still.has(n));
+            if (flaky.length) { warnings.push(`${flaky.length} test${flaky.length === 1 ? "" : "s"} the change adds failed once and passed on a rerun (flaky, not counted): ${flaky.slice(0, 3).join("; ").slice(0, 200)}`); flakyNew = flaky.length; newFailing = newFailing.filter((n) => still.has(n)); }
+          }
+        }
         if (newFailing.length && !(baselineBroken0(before))) {
           const n = newFailing.length, ev = trim(after.output.split("\n").filter((l) => /not ok|fail|error|assert|expected|actual/i.test(l)).slice(0, 14).join("\n"), 1500);
           let blame: "test" | "code" | "unknown" = "unknown", why = "";
@@ -692,15 +703,15 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
         // The original code's tests did not run (nothing passed, something failed: a missing build or dependency): then there is no baseline to call a failure new.
         const baselineBroken = before.passed === 0 && before.failed > 0;
         if (baselineBroken && !couldNotRun) warnings.push(`the project's tests could not run on the original code (0 passed, ${before.failed} failed), so a regression cannot be told from a failure that was already there; run the tests on a clean checkout to check`);
-        else if (!codeTouched && (fresh.length || after.failed - newFailing.length > before.failed)) {
+        else if (!codeTouched && (fresh.length || after.failed - newFailing.length - flakyNew > before.failed)) {
           // The change edits no code (only tests, docs or config): the project's existing tests cannot regress through it.
           // Measured on real agent pull requests: a tests-only change "broke" 482 old tests (a missing build output, flaky runs).
           warnings.push(`${fresh.length || after.failed - before.failed} existing test${(fresh.length || after.failed - before.failed) === 1 ? "" : "s"} failed after the change, but the change edits no code, so it is not counted (the environment or a flaky test is more likely): ${fresh.slice(0, 3).join("; ").slice(0, 200)}`);
         }
-        else if (fresh.length || (!unstable && after.failed - newFailing.length > before.failed) || couldNotRun) {
+        else if (fresh.length || (!unstable && after.failed - newFailing.length - flakyNew > before.failed) || couldNotRun) {
           reasons.push({
             kind: "regression",
-            summary: couldNotRun ? "the project's tests no longer run" : `${fresh.length || after.failed - newFailing.length - before.failed} test${(fresh.length || after.failed - newFailing.length - before.failed) === 1 ? "" : "s"} that passed before now fail${fresh.length ? `: ${fresh.slice(0, 3).join(", ")}` : ""}`,
+            summary: couldNotRun ? "the project's tests no longer run" : `${fresh.length || after.failed - newFailing.length - flakyNew - before.failed} test${(fresh.length || after.failed - newFailing.length - flakyNew - before.failed) === 1 ? "" : "s"} that passed before now fail${fresh.length ? `: ${fresh.slice(0, 3).join(", ")}` : ""}`,
             evidence: trim(after.output.split("\n").filter((l) => /not ok|fail|error|assert/i.test(l)).slice(0, 12).join("\n"), 1500),
             hint: "The change broke behaviour that worked before. Fix the change; do not edit the tests.",
           });
