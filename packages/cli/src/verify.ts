@@ -745,7 +745,10 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         // sandbox refusals (EPERM writing a tool cache), which are the environment, not the code.
         const roots = [c.orig, c.next, croot.orig, croot.next].filter(Boolean).map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
         const unroot = (l: string) => l.replace(new RegExp(roots.join("|"), "g"), "").replace(/\/(?:before|after)\//g, "/").replace(/\x1b\[[0-9;]*m/g, "");
-        const lines = (r: { stdout: string; stderr: string }) => (r.stdout + r.stderr).split("\n").filter((l) => /error|TS\d{3,}/i.test(l) && !/EPERM|EACCES|operation not permitted/i.test(l)).map(unroot);
+        // An error inside an installed package's own typings (node_modules) is the installed versions, not this change
+        // (measured: qiankun, vite and rolldown typings clashing after an install, counted as 5 new errors of a fix).
+        const thirdParty = (l: string) => process.env.APEX_TC_DEPS !== "0" && /^\s*(?:\S+:typecheck: )?\S*node_modules\//.test(l.replace(/\x1b\[[0-9;]*m/g, ""));
+        const lines = (r: { stdout: string; stderr: string }) => (r.stdout + r.stderr).split("\n").filter((l) => /error|TS\d{3,}/i.test(l) && !/EPERM|EACCES|operation not permitted/i.test(l) && !thirdParty(l)).map(unroot);
         const was = new Set(before ? lines(before).map((l) => l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")) : []);
         // "Cannot find module" in a file the change did not touch is a missing build step or generated code (measured:
         // a Prisma client that was never generated), not an error the change introduced.
@@ -762,6 +765,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         const flood = fresh.length > 20 && fresh.filter((l) => !touched(l)).length > fresh.length * 0.8 && process.env.APEX_TC_FLOOD !== "0";
         if (!before || before.timedOut) warnings.push(`${tc.label} fails on the new code but did not run to the end on the original code, so type errors were not judged`);
         else if (flood) warnings.push(`${tc.label} reports ${fresh.length} errors after the change that it did not report before, nearly all in files the change does not touch; that is the environment (a build, cache or generated files), not this change, so they were not counted: ${trim(fresh.filter((l) => !touched(l)).slice(0, 2).join(" | "), 240)}`);
+        else if (!fresh.length && !lines(after).length && (after.stdout + after.stderr).split("\n").some(thirdParty)) warnings.push(`${tc.label} fails only inside installed packages' own typings (node_modules), which is the installed versions, not this change, so type errors were not judged`);
         else if (onlySetup && !fresh.length) warnings.push(`${tc.label} fails only on modules it cannot find in files the change did not touch (a missing build or code-generation step), so type errors were not judged`);
         else if (fresh.length || passedBefore) reasons.push({ kind: "regression", summary: fresh.length ? `${tc.label} reports ${fresh.length} new error${fresh.length === 1 ? "" : "s"} the change introduced` : `${tc.label} passed before the change and fails now`, evidence: trim((fresh.length ? fresh.slice(0, 8).join("\n") : (after.stdout + after.stderr)), 1500), hint: "Fix the type or import errors; they would break the build even though the tests pass." });
       }
@@ -847,6 +851,25 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             if (o.secondLook !== false) {
               const j = await judgeFailingChecks({ gateway: ck.client, model: ck.model, task: o.task, changes: c.changes.filter((x) => !looksSecret(x.path)).map((x) => ({ path: x.path, before: x.before, after: x.after ?? "" })), checksFile: draft.code, failureOutput: T.failures, passed: run.passed, failed: T.failed, signal: o.signal }).catch(() => null);
               if (j) { blame = j.verdict; why = j.reason; report.usage.modelCalls++; }
+            }
+            // Every check fails with one and the same message on the old code and on the new, and none passes on either: the
+            // checks never got past their own setup (measured: apexcharts, a chart type the check never registered; zigbee2mqtt,
+            // a helper that never found its entry). The message comes from the old code too, so it says nothing about the
+            // change: a fresh set is told to avoid it, and replaces the first only if it fails on the old code and passes on
+            // the new. Otherwise the first verdict stands.
+            const one = (m?: string) => (m ?? "").split("\n").find((l) => l.trim())?.replace(/0x[0-9a-f]+|\d+(?:\.\d+)?/gi, "#").replace(/\s+/g, " ").trim().slice(0, 200) ?? "";
+            const failMsgs = (out?: string) => parseTestOutcomes(out ?? "").filter((x) => !x.ok && !x.skipped && x.top !== false).map((x) => one(x.failure?.message ?? String(x.failure?.actual ?? "")));
+            const nowMsgs = failMsgs(run.output), oldMsgs = failMsgs(draft.original.output);
+            const uniform = process.env.APEX_UNIFORM !== "0" && variant === 0 && blame !== "test" && run.passed === 0 && draft.original.passed === 0 && nowMsgs.length >= 3 && nowMsgs.length >= T.failed
+              && new Set(nowMsgs).size === 1 && !!nowMsgs[0] && oldMsgs.length > 0 && oldMsgs.every((m) => m === nowMsgs[0]);
+            if (uniform) {
+              const T2 = blank(ck.model), r2: Reason[] = [];
+              await checkWith(ck, T2, (r) => r2.push(r), 1, `every check failed with the same error on the original code, before reaching the behaviour in the task, so the checks' own setup is wrong: ${trim(nowMsgs[0]!, 400)}`);
+              if (T2.written && !r2.length && T2.failedOnOldCode && T2.failed === 0 && T2.passed > 0) {
+                warnings.push(`a first set of checks failed everywhere with one setup error (${trim(nowMsgs[0]!, 160)}); a fresh, independent set written from the task fails on the old code and passes on the new`);
+                Object.assign(T, T2);
+                return code;
+              }
             }
             // The second look blames the check: one fresh, independent set of checks, still written from the task and the
             // original code only, decides instead (measured on real pull requests: a quarter of the UNKNOWN results ended

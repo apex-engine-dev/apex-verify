@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { detectTestRunner, readTestOutput } from "./index.js";
+import { parseTestOutcomes } from "./check-results.js";
 
 const hasPytest = (() => { try { execFileSync("python3", ["-m", "pytest", "--version"], { stdio: "pipe" }); return true; } catch { return false; } })();
 
@@ -130,4 +131,16 @@ test("macOS sandbox: shell profiles in the home folder are unreadable, the real 
   const { file, args } = inTestSandbox(profile, process.execPath, ["-e", js]);
   const r = await runCommand(file, args, { cwd: copy, timeoutMs: 30_000 });
   assert.deepEqual(JSON.parse(r.stdout.trim()), { zshrc: "denied", gitconfig: "read", nm: "denied", own: "wrote" }, r.stdout + r.stderr);
+});
+
+test("vitest tap: a nested error map gives its message, not 'name: \"Error\"'", () => {
+  const out = [
+    "TAP version 13", "1..1",
+    "not ok 1 - a.spec.ts > draws three panels # time=1ms",
+    "    ---", "    error:", "        name: \"Error\"",
+    "        message: \"ApexCharts: chart type \\\"bar\\\" is not registered.\"",
+    "    at: \"/x/src/ChartFactory.js:179:11\"", "    ...",
+  ].join("\n");
+  const [r] = parseTestOutcomes(out);
+  assert.equal(r?.failure?.message, 'ApexCharts: chart type "bar" is not registered.');
 });

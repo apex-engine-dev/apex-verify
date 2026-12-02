@@ -105,6 +105,14 @@ function tapFailure(lines: string[], start: number, indent: number): CheckFailur
   }
   const clean = (s: string | undefined) => (s === undefined ? undefined : s.trim().slice(0, 600));
   const fromStack = clean(fields.stack)?.split("\n").find((l) => l.trim() && !/^[ \t]*at\s/.test(l));
+  // vitest's tap reporters nest the error as a map (name, message, expected, actual): read its fields, or every failure
+  // reads only as 'name: "Error"' (measured: apexcharts, a check-setup error the second look never saw).
+  const nested: Record<string, string> = {};
+  if (fields.error !== undefined && /^\s*(?:name|message):/m.test(fields.error)) {
+    for (const l of fields.error.split("\n")) { const m = /^\s*(name|message|expected|actual):\s?(.*)$/.exec(l); if (m && !(m[1]! in nested)) nested[m[1]!] = m[2]!.replace(/^"(.*)"$/, "$1").replace(/\\"/g, '"'); }
+    if (nested.message !== undefined) fields.error = `${nested.name && !/^(Error|AssertionError)$/.test(nested.name) ? nested.name + ": " : nested.name === "AssertionError" ? "AssertionError: " : ""}${nested.message}`;
+    for (const k of ["expected", "actual"] as const) if (fields[k] === undefined && nested[k] !== undefined) fields[k] = nested[k]!;
+  }
   const message = clean(fields.error)?.split("\n").filter((l) => l.trim()).slice(0, 4).join("\n") || fromStack || (fields.code ? `${clean(fields.failureType) ?? "failed"} (${clean(fields.code)})` : "") || clean(fields.failureType) || "failed";
   return { message, ...(fields.expected !== undefined ? { expected: clean(fields.expected) } : {}), ...(fields.actual !== undefined ? { actual: clean(fields.actual) } : {}) };
 }
