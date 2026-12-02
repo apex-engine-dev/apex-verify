@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { ModelClient, ModelEvent } from "apex-verify-engine";
-import { verify, typeErrorLines } from "./verify.js";
+import { verify, typeErrorLines, stripToolNoise } from "./verify.js";
 import { parseVerifyArgs } from "./verify-cmd.js";
 import { renderBadge, renderMarkdown, renderSarif, renderText, exitCode } from "./report.js";
 import { lastUserPrompt } from "./hook.js";
@@ -799,4 +799,9 @@ test("checks that all fail with one setup error on old and new code get a fresh 
 test("type-check output: summary-table rows and file names with 'Error' in them are not error lines", () => {
   const out = ["src/a.ts:3:5 - error TS2322: Type 'string' is not assignable to type 'number'.", "", "Found 1 error in src/a.ts:3", "", "Errors  Files", "     1  packages/ui/src/ErrorBoundary.tsx:3", "src/ErrorBoundary.tsx(4,1): error TS1005: ';' expected."].join("\n");
   assert.deepEqual(typeErrorLines(out), ["src/a.ts:3:5 - error TS2322: Type 'string' is not assignable to type 'number'.", "Found 1 error in src/a.ts:3", "src/ErrorBoundary.tsx(4,1): error TS1005: ';' expected."]);
+});
+
+test("ts-jest config warnings are dropped from failure evidence", () => {
+  const out = "ts-jest[config] (WARN) \x1b[94mmessage\x1b[0m TS151002: Using hybrid module kind\n  ● sanitizes host › keeps dots\n    expect(received).toBe(expected)";
+  assert.equal(stripToolNoise(out), "  ● sanitizes host › keeps dots\n    expect(received).toBe(expected)");
 });

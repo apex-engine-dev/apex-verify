@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { detectTestRunner, readTestOutput } from "./index.js";
 import { parseTestOutcomes } from "./check-results.js";
-import { countTests } from "./proof-gate.js";
+import { countTests, setupOnly } from "./proof-gate.js";
 
 const hasPytest = (() => { try { execFileSync("python3", ["-m", "pytest", "--version"], { stdio: "pipe" }); return true; } catch { return false; } })();
 
@@ -148,4 +148,10 @@ test("vitest tap: a nested error map gives its message, not 'name: \"Error\"'", 
 
 test("a Python check file of async tests holds tests", () => {
   assert.equal(countTests("import pytest\n\n@pytest.mark.asyncio\nasync def test_a():\n    assert 1\n\nclass T:\n    async def test_b(self):\n        pass\n", true), 2);
+});
+
+test("a runner that found no tests is setup, not a failing check", () => {
+  const jest = "No tests found, exiting with code 1\nRun with `--passWithNoTests` to exit with code 0\nNo files found in /tmp/p.\nMake sure Jest's configuration does not exclude this directory.";
+  assert.match(setupOnly(jest) ?? "", /no test ran/);
+  assert.equal(setupOnly("not ok 1 - adds\n  AssertionError: expected 2 to equal 3"), null);
 });

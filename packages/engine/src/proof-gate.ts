@@ -239,6 +239,10 @@ export async function draftAcceptance(o: { gateway: ProofGateway; model: string;
 export function setupOnly(out: string): string | null {
   const t = out.replace(/\x1b\[[0-9;]*m/g, "");
   if (/^\s*1\.\.0\s*$/m.test(t) && !/^\s*(?:not )?ok \d+ /m.test(t)) return "no test ran (nothing was collected from the check file)";
+  // The runner never found the check file (measured: webpack-bundle-analyzer, Jest's "No tests found" on the new copy,
+  // counted as a failing check): nothing was checked, so it is setup, not a failure.
+  const none = /No tests found, exiting with code|No test files found|no tests ran\b|collected 0 items/i.exec(t);
+  if (none && !/^\s*(?:not )?ok \d+ |✓|✗|×|\bPASS\b|\bFAIL\b.*›/m.test(t)) return `no test ran (${none[0]})`;
   if (/AssertionError|expected:|actual:|Expected:|Received:|assert(?:Equal|_eq|ion)|got .* want/i.test(t)) return null;
   const m = /Cannot find (?:module|package)[^\n]*|ERR_MODULE_NOT_FOUND[^\n]*|ENOENT[^\n]*|no such file or directory[^\n]*|go\.mod file not found[^\n]*|SyntaxError[^\n]*|Unexpected token[^\n]*|ModuleNotFoundError[^\n]*|ImportError[^\n]*/.exec(t);
   return m ? m[0].trim().slice(0, 240) : null;

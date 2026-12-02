@@ -22,6 +22,12 @@ export function setupErrors(out: string): string {
   return [...new Set(out.split("\n").filter((l) => re.test(l)).map((l) => l.trim().replace(/\/(?:private\/)?(?:var|tmp)\/[^\s'"]+\/(?:p|n|o)\//g, "")))].slice(0, 8).join("\n").slice(0, 1200);
 }
 
+/** Tool warnings that say nothing about a check (ts-jest's config WARN lines filled caprover's evidence, hiding the failing
+ *  check itself). */
+export function stripToolNoise(out: string): string {
+  return out.split("\n").filter((l) => !/ts-jest\[[^\]]*\] \(WARN\)|^\s*(?:npm )?warn(?:ing)?\b.*deprecat|ExperimentalWarning/i.test(l.replace(/\x1b\[[0-9;]*m/g, ""))).join("\n");
+}
+
 /** The lines of a type-checker's output that report an error. "error" must be a word or the line must carry a TS code:
  *  a file named ErrorBoundary.tsx in tsc's closing "Errors  Files" table is not an error (measured: qiankun, blocked for
  *  "1  packages/.../ErrorBoundary.tsx:3", a summary row whose count changed). Sandbox refusals are the environment. */
@@ -837,7 +843,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
           T.failedChecks = parseTestOutcomes(run.output ?? "").filter((x) => !x.ok && !x.skipped && x.top !== false).slice(0, 8).map((x) => ({ name: x.name.replace(/^\[c\d+\]\s*/, "").replace(/^task:\s*/i, ""), ...(x.failure?.expected ? { expected: trim(String(x.failure.expected), 160) } : {}), ...(x.failure?.actual !== undefined ? { actual: trim(String(x.failure.actual), 160) } : {}), ...(x.failure?.message && !x.failure.expected ? { message: trim(x.failure.message.split("\n").find((l) => l.trim()) ?? "", 200) } : {}) }));
           T.failures = T.failedChecks.length
             ? T.failedChecks.map((x) => `check: ${x.name}${x.expected !== undefined ? `\n  expected: ${x.expected}\n  actual:   ${x.actual ?? "?"}` : `${x.message ? `\n  ${x.message}` : ""}${x.actual !== undefined ? `\n  actual:   ${x.actual}` : ""}`}`).join("\n")
-            : trim(run.failures || (run.loadError ?? ""), 2000);
+            : trim(stripToolNoise(run.failures || (run.loadError ?? "")), 2000);
           say(`checks: ${run.passed} passed, ${T.failed} failed (${T.failedOnOldCode ? "they fail on the old code, so they can tell the difference" : "they also pass on the old code"})`);
           // Every failing check fails the same way on the old code, and no check the old code failed passes now: the checks
           // cannot tell the old code from the new, so they say nothing about the change (measured: apprise, all 9 checks
