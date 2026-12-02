@@ -4,7 +4,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { detectTestRunner, readTestOutput } from "./index.js";
+import { detectTestRunner, readTestOutput, checksOnlyRunner } from "./index.js";
 import { parseTestOutcomes } from "./check-results.js";
 import { countTests, setupOnly, runAcceptance } from "./proof-gate.js";
 
@@ -165,4 +165,16 @@ test("checks for a workspace package run inside a copy of the whole repository, 
   const code = 'import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport fs from "node:fs";\nimport path from "node:path";\ntest("root config is there", () => { assert.ok(fs.existsSync(path.join(process.cwd(), "../../tsconfig.base.json"))); });\n';
   const r = await runAcceptance(path.join(repo, "packages/a"), { path: "test/apex-task-check.test.js", code, run: ["node", "--test", "test/apex-task-check.test.js"], py: false, hoist: path.join(repo, "node_modules"), pkg: "packages/a" });
   assert.equal(r.passed, 1, r.failures || r.loadError || "");
+});
+
+test("checks for a change made only of Python code run with pytest, even beside a package.json", async (t) => {
+  if (process.platform === "win32") { t.skip("posix stand-in python"); return; }
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), "apex-pyonly-"));
+  await fs.mkdir(path.join(d, ".venv/bin"), { recursive: true });
+  await fs.writeFile(path.join(d, ".venv/bin/python"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await fs.writeFile(path.join(d, "package.json"), "{}");
+  await fs.mkdir(path.join(d, "pkg"));
+  await fs.writeFile(path.join(d, "pkg/cli.py"), "x = 1\n");
+  assert.equal((await checksOnlyRunner(d, ["pkg/cli.py"]))?.kind, "pytest");
+  assert.equal((await checksOnlyRunner(d, ["web/app.js"]))?.kind, "node");
 });

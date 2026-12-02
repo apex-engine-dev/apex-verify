@@ -177,11 +177,23 @@ async function depsMissing(root: string): Promise<string | null> {
  */
 export type Verdict = "ready" | "not_ready" | "unknown";
 
+/** Which package.json script is the project's own type check: `typecheck`, or else a script named for types that runs tsc
+ *  or vue-tsc itself (measured: naive-ui's "lint:src-type", tsc -b tsconfig.esm.json, clean before and after its fix, while
+ *  a plain tsc --noEmit on the root tsconfig reported errors the project never checks for, and blocked the fix). */
+export function typeScript(scripts: Record<string, unknown>): string | null {
+  if (typeof scripts.typecheck === "string") return "typecheck";
+  for (const [k, v] of Object.entries(scripts)) {
+    if (typeof v !== "string" || !/type/i.test(k) || /build|watch|demo|site|docs?\b|test|fix/i.test(k)) continue;
+    if (/^\s*(?:cross-env\s+(?:\S+=\S+\s+)*)?(?:vue-)?tsc\b/.test(v) && !/--watch|\s-w\b/.test(v)) return k;
+  }
+  return null;
+}
 /** The project's own type check, when it has one: the `typecheck` script, or `tsc --noEmit` with a tsconfig. A dangling import or a type error can leave every test green and still break the build. */
 async function typecheckCommand(dir: string): Promise<{ file: string; args: string[]; label: string } | null> {
   try {
     const pkg = JSON.parse(await fs.readFile(path.join(dir, "package.json"), "utf8"));
-    if (typeof pkg?.scripts?.typecheck === "string") return { file: "npm", args: ["run", "--silent", "typecheck"], label: "npm run typecheck" };
+    const key = typeScript(pkg?.scripts ?? {});
+    if (key) return { file: "npm", args: ["run", "--silent", key], label: `npm run ${key}` };
   } catch { /* no package.json */ }
   const tsc = path.join(dir, "node_modules", ".bin", "tsc");
   try { await fs.access(path.join(dir, "tsconfig.json")); await fs.access(tsc); return { file: tsc, args: ["--noEmit", "-p", "."], label: "tsc --noEmit" }; } catch { return null; }
@@ -806,7 +818,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
     const checkWith = async (ck: Checker, T: ChecksRec, push: (r: Reason) => void, variant = 0, avoid = ""): Promise<string> => {
       const fresh = (o.freshInputs === true) !== (variant === 1);
       let code = "";
-      let cr: TestRunner | null = pkgRel ? (pkgRunner ?? (await checksOnlyRunner(croot.next).catch(() => null))) : (rootRunner ?? (await checksOnlyRunner(c.next).catch(() => null)));
+      let cr: TestRunner | null = pkgRel ? (pkgRunner ?? (await checksOnlyRunner(croot.next, c.changes.map((x) => x.path)).catch(() => null))) : (rootRunner ?? (await checksOnlyRunner(c.next, c.changes.map((x) => x.path)).catch(() => null)));
       // A change with no code in it (docs, config, CI, data): nothing for checks to run against. Said as such, not as a
       // missing language (measured on real pull requests: more than half of the "no language" results were these).
       const codeChanged = changedSrc.some((p) => /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|cs|c|cc|cpp|h|hpp|rb|php|swift|vue|svelte|sh|ps1|lua|sv|v)$/i.test(p));

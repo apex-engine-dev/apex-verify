@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { ModelClient, ModelEvent } from "apex-verify-engine";
-import { verify, typeErrorLines, stripToolNoise } from "./verify.js";
+import { verify, typeErrorLines, stripToolNoise, typeScript } from "./verify.js";
 import { parseVerifyArgs } from "./verify-cmd.js";
 import { renderBadge, renderMarkdown, renderSarif, renderText, exitCode } from "./report.js";
 import { lastUserPrompt } from "./hook.js";
@@ -814,4 +814,11 @@ test("a test the change adds that fails once and passes on a rerun is flaky, not
   const r = await verify({ dir: d, task: TASK, checker: { client: fake(), model: "m" }, cache: false });
   assert.equal(r.verdict, "ready", JSON.stringify([r.reasons, r.warnings]));
   assert.ok(r.warnings.some((w) => /the change adds failed once and passed on a rerun/.test(w)));
+});
+
+test("the project's own type-check script is found by its name and command, not only 'typecheck'", () => {
+  assert.equal(typeScript({ typecheck: "tsc" }), "typecheck");
+  assert.equal(typeScript({ "lint:type": "pnpm run lint:src-type && pnpm run lint:demo-type", "lint:src-type": "tsc -b --force tsconfig.esm.json", "lint:demo-type": "cross-env X=1 vue-tsc -p demo" }), "lint:src-type");
+  assert.equal(typeScript({ "type-check": "cross-env NODE_OPTIONS=--max-old-space-size=4096 vue-tsc --noEmit" }), "type-check");
+  assert.equal(typeScript({ "types:watch": "tsc -w", "build:types": "tsc -p build" }), null);
 });

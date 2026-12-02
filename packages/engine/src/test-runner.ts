@@ -361,12 +361,16 @@ export function readTestOutput(output: string, errored: boolean): { passed: numb
  * For a project with no tests: a runner for the checks Apex writes from the request. JavaScript runs them with
  * node:test; Python with pytest when it is installed for the project's Python. Null for anything else.
  */
-export async function checksOnlyRunner(root: string): Promise<TestRunner | null> {
+export async function checksOnlyRunner(root: string, changed: string[] = []): Promise<TestRunner | null> {
   const names = async (dir: string) => fs.readdir(dir).catch(() => [] as string[]);
   const top = await names(root);
   const src = await names(path.join(root, "src"));
-  if (top.includes("package.json") || [...top, ...src].some((n) => /\.(m?js|cjs)$/.test(n))) return { kind: "node", command: ["node", "--test"], timeoutSec: 60 };
-  if (top.some((n) => n === "pyproject.toml" || n === "requirements.txt" || n === "setup.py" || /\.py$/.test(n)) || src.some((n) => /\.py$/.test(n))) {
+  // The changed code is all Python: Python checks, even when the repository also has a package.json for its tooling
+  // (measured: semantica, a Python CLI fix checked with node --test from outside; no check could pass on either side).
+  const code = changed.filter((f) => /\.(?:py|[cm]?[jt]sx?)$/.test(f));
+  const pyOnly = code.length > 0 && code.every((f) => f.endsWith(".py"));
+  if (!pyOnly && (top.includes("package.json") || [...top, ...src].some((n) => /\.(m?js|cjs)$/.test(n)))) return { kind: "node", command: ["node", "--test"], timeoutSec: 60 };
+  if (pyOnly || top.some((n) => n === "pyproject.toml" || n === "requirements.txt" || n === "setup.py" || /\.py$/.test(n)) || src.some((n) => /\.py$/.test(n))) {
     let py = process.platform === "win32" ? "python" : "python3";
     for (const v of [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"].map((p) => path.join(root, p))) if (await exists(v)) { py = v; break; }
     if (await canRun(py, ["-m", "pytest", "--version"])) return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", "--continue-on-collection-errors"], timeoutSec: 120 };
