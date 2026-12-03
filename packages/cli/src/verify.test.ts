@@ -923,3 +923,12 @@ test("an error raised for each check's own made-up name counts as one shared set
   assert.equal(sharedErrors(["ValueError: Unknown key 'A' for 'x'"], ["ValueError: Unknown key 'B' for 'y'"]), "ValueError: Unknown key 'A' for 'x'");
   assert.equal(sharedErrors(["AssertionError: # != #"], ["KeyError: 'b'"]), "");
 });
+
+test("an error about how a check called the project is told apart from wrong behaviour", async () => {
+  const { callShapeError } = await import("./verify.js");
+  assert.ok(callShapeError("TypeError: SkillManager.__init__() missing # required positional argument: 'bus'"));
+  assert.ok(callShapeError("TypeError: f() got an unexpected keyword argument 'x'"));
+  assert.ok(callShapeError("TypeError: f() takes # positional arguments but # were given"));
+  assert.ok(!callShapeError("AssertionError: assert # == #"));
+  assert.ok(!callShapeError("AttributeError: module has no attribute 'route'"));
+});

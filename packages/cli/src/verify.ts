@@ -49,6 +49,11 @@ export function sharedErrors(now: string[], old: string[]): string {
   return [...new Set(now.filter((m) => m && (old.includes(m) || oldShapes.has(shape(m)))))].slice(0, 3).join("\n");
 }
 
+/** A failure that says the caller passed the wrong arguments (Python and JavaScript wording), not that behaviour is wrong. */
+export function callShapeError(msg: string): boolean {
+  return process.env.APEX_CALL_SHAPE !== "0" && /missing #? ?required (?:positional|keyword-only) argument|got an unexpected keyword argument|takes (?:from )?#?(?: to #)? positional arguments? but #? ?(?:was|were) given|is not a constructor|No such (?:command|option)/i.test(msg);
+}
+
 /** Tool warnings that say nothing about a check (ts-jest's config WARN lines filled caprover's evidence, hiding the failing
  *  check itself). */
 export function stripToolNoise(out: string): string {
@@ -1022,6 +1027,13 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
               if (T2.written && !r2.length && T2.failedOnOldCode && T2.failed === 0 && T2.passed > 0) {
                 warnings.push(`a first set of checks failed everywhere with one setup error (${trim(nowMsgs[0]!, 160)}); a fresh, independent set written from the task fails on the old code and passes on the new`);
                 Object.assign(T, T2);
+                return code;
+              }
+              // The one error is the check calling the project wrongly (a missing required argument, an unknown keyword, the
+              // wrong number of arguments): no missing behaviour raises that the same way on old and new code, so it never
+              // blocks (measured: OpenJarvis, every check built SkillManager() without its required bus; a correct fix blocked).
+              if (callShapeError(nowMsgs[0]!)) {
+                push({ kind: "checks_suspect", summary: "every check written from the task fails before reaching the behaviour, calling the project's code with the wrong arguments, on the old code and the new alike", evidence: trim(T.failures, 1800), hint: "The checks could not be set up, so they say nothing about the change; review it by hand." });
                 return code;
               }
             }

@@ -216,3 +216,10 @@ test("the check writer is told not to swallow exceptions into a failed assertion
   const p = acceptancePrompt("web_search should return content with every agent", "tests/test_apex_task_check.py", true);
   assert.match(p, /Never catch an exception inside a test/);
 });
+
+test("the check writer is told to build objects and call commands the way the project already does", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  const p = acceptancePrompt("Escape quotes in saved credentials", "tests/test_apex_task_check.py", true);
+  assert.match(p, /pass every argument it requires/);
+  assert.match(p, /pick one the original code already accepts/);
+});
