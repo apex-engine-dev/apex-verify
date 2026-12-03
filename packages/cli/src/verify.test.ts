@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { ModelClient, ModelEvent } from "apex-verify-engine";
-import { verify, typeErrorLines, stripToolNoise, typeScript } from "./verify.js";
+import { verify, typeErrorLines, stripToolNoise, typeScript, beyondFloat } from "./verify.js";
 import { parseVerifyArgs } from "./verify-cmd.js";
 import { renderBadge, renderMarkdown, renderSarif, renderText, exitCode } from "./report.js";
 import { lastUserPrompt } from "./hook.js";
@@ -796,6 +796,25 @@ test("checks that all fail with one setup error on old and new code get a fresh 
   assert.ok(r.warnings.some((w) => /fresh, independent set/.test(w)));
 });
 
+test("checks that each expect their own value but all get one same wrong value on old and new code get a fresh set", async () => {
+  const d = repo();
+  write(d, "src/slug.js", "export function slugify(s) { return String(s).toLowerCase().trim().replace(/\\s+/g, \"-\"); }\n");
+  const BROKEN = "```js\nimport { test } from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { slugify } from \"../src/slug.js\";\nconst call = () => \"ZodError: keyValueStoreId Required\";\n" +
+    ["a b", "C D", "x y z"].map((s, i) => `test("case ${i}", () => { assert.equal(call(), ${JSON.stringify(s.toLowerCase().replace(/ /g, "-"))}); slugify(${JSON.stringify(s)}); });`).join("\n") + "\n```";
+  const prompts: string[] = [];
+  const client: ModelClient = {
+    async *stream(req: any): AsyncIterable<ModelEvent> {
+      const text = JSON.stringify(req?.messages ?? req);
+      prompts.push(text);
+      const out = /could not be used, for this reason/.test(text) ? CHECKS : /Write one new test file/.test(text) ? BROKEN : "no verdict";
+      yield { type: "text-delta", text: out } as ModelEvent; yield { type: "done" } as ModelEvent;
+    },
+  };
+  const r = await verify({ dir: d, task: TASK, checker: { client, model: "m" }, cache: false });
+  assert.ok(prompts.some((p) => /could not be used, for this reason/.test(p) && /ZodError/.test(p)), "the fresh set is told what every check got");
+  assert.equal(r.verdict, "ready", JSON.stringify([r.reasons, r.warnings]));
+});
+
 test("type-check output: summary-table rows and file names with 'Error' in them are not error lines", () => {
   const out = ["src/a.ts:3:5 - error TS2322: Type 'string' is not assignable to type 'number'.", "", "Found 1 error in src/a.ts:3", "", "Errors  Files", "     1  packages/ui/src/ErrorBoundary.tsx:3", "src/ErrorBoundary.tsx(4,1): error TS1005: ';' expected."].join("\n");
   assert.deepEqual(typeErrorLines(out), ["src/a.ts:3:5 - error TS2322: Type 'string' is not assignable to type 'number'.", "Found 1 error in src/a.ts:3", "src/ErrorBoundary.tsx(4,1): error TS1005: ';' expected."]);
@@ -821,4 +840,12 @@ test("the project's own type-check script is found by its name and command, not 
   assert.equal(typeScript({ "lint:type": "pnpm run lint:src-type && pnpm run lint:demo-type", "lint:src-type": "tsc -b --force tsconfig.esm.json", "lint:demo-type": "cross-env X=1 vue-tsc -p demo" }), "lint:src-type");
   assert.equal(typeScript({ "type-check": "cross-env NODE_OPTIONS=--max-old-space-size=4096 vue-tsc --noEmit" }), "type-check");
   assert.equal(typeScript({ "types:watch": "tsc -w", "build:types": "tsc -p build" }), null);
+});
+
+test("beyondFloat: numbers past 2^53 a few float steps apart, and nothing else", () => {
+  assert.equal(beyondFloat("11959798385860454000", "11959798385860452000"), true);
+  assert.equal(beyondFloat("3814986502092304", "3814986502092305"), false);
+  assert.equal(beyondFloat("100", "101"), false);
+  assert.equal(beyondFloat("11959798385860454000", "11959798385860000000"), false);
+  assert.equal(beyondFloat("abc", "abd"), false);
 });

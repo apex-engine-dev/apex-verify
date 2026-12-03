@@ -180,6 +180,15 @@ export type Verdict = "ready" | "not_ready" | "unknown";
 /** Which package.json script is the project's own type check: `typecheck`, or else a script named for types that runs tsc
  *  or vue-tsc itself (measured: naive-ui's "lint:src-type", tsc -b tsconfig.esm.json, clean before and after its fix, while
  *  a plain tsc --noEmit on the root tsconfig reported errors the project never checks for, and blocked the fix). */
+/** Two numbers past 2^53 that are at most a few float steps apart: no float comparison can tell them apart reliably. */
+export function beyondFloat(expected?: string, actual?: string): boolean {
+  const num = (v?: string) => (v !== undefined && /^\s*-?\d+(?:\.\d+)?(?:e[+-]?\d+)?n?\s*$/i.test(v) ? Number(v.replace(/n\s*$/, "")) : NaN);
+  const a = num(expected), b = num(actual);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a === b || Math.abs(a) < 2 ** 53) return false;
+  const ulp = 2 ** (Math.floor(Math.log2(Math.abs(a))) - 52);
+  return Math.abs(a - b) <= 4 * ulp;
+}
+
 export function typeScript(scripts: Record<string, unknown>): string | null {
   if (typeof scripts.typecheck === "string") return "typecheck";
   for (const [k, v] of Object.entries(scripts)) {
@@ -888,7 +897,11 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             push({ kind: "checks_suspect", summary: `${T.failed} check${T.failed === 1 ? "" : "s"} written from the task fail${T.failed === 1 ? "s" : ""} the same way on the old code and the new, and none that failed before passes now, so they need the network, which the test run does not have`, evidence: trim(T.failures, 1800), hint: "The checks likely depend on something the test run cannot provide (the network, a service, a setup step). Review the change by hand or pass --test with a command that runs." });
           } else if (T.failed > 0) {
             let blame: "test" | "code" | "unknown" = "unknown", why = "";
-            if (o.secondLook !== false) {
+            // Every failing check compares numbers past 2^53 that differ only in the last bits a float can hold: the check
+            // asks for more precision than a JavaScript number has, so the check is wrong (measured: mathjs catalan).
+            if (process.env.APEX_FLOAT_ULP !== "0" && T.failedChecks?.length && T.failedChecks.every((x) => beyondFloat(x.expected, x.actual))) {
+              blame = "test"; why = "every failing check compares numbers beyond the precision of a float (past 2^53), where the last digits cannot be exact";
+            } else if (o.secondLook !== false) {
               const j = await judgeFailingChecks({ gateway: ck.client, model: ck.model, task: o.task, changes: c.changes.filter((x) => !looksSecret(x.path)).map((x) => ({ path: x.path, before: x.before, after: x.after ?? "" })), checksFile: draft.code, failureOutput: T.failures, passed: run.passed, failed: T.failed, signal: o.signal }).catch(() => null);
               if (j) { blame = j.verdict; why = j.reason; report.usage.modelCalls++; }
             }
@@ -898,7 +911,9 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             // change: a fresh set is told to avoid it, and replaces the first only if it fails on the old code and passes on
             // the new. Otherwise the first verdict stands.
             const one = (m?: string) => (m ?? "").split("\n").find((l) => l.trim())?.replace(/0x[0-9a-f]+|\d+(?:\.\d+)?/gi, "#").replace(/\s+/g, " ").trim().slice(0, 200) ?? "";
-            const failMsgs = (out?: string) => parseTestOutcomes(out ?? "").filter((x) => !x.ok && !x.skipped && x.top !== false).map((x) => one(x.failure?.message ?? String(x.failure?.actual ?? "")));
+            // A failure with an expected value is keyed by what it got: checks that each expect their own value but all get one
+            // and the same thing never reached the behaviour (measured: apify-mcp-server, every check got one ZodError).
+            const failMsgs = (out?: string) => parseTestOutcomes(out ?? "").filter((x) => !x.ok && !x.skipped && x.top !== false).map((x) => one(x.failure?.expected !== undefined && x.failure?.actual !== undefined && process.env.APEX_UNIFORM_ACTUAL !== "0" ? `got: ${String(x.failure.actual)}` : x.failure?.message ?? String(x.failure?.actual ?? "")));
             const nowMsgs = failMsgs(run.output), oldMsgs = failMsgs(draft.original.output);
             const uniform = process.env.APEX_UNIFORM !== "0" && variant === 0 && blame !== "test" && run.passed === 0 && draft.original.passed === 0 && nowMsgs.length >= 3 && nowMsgs.length >= T.failed
               && new Set(nowMsgs).size === 1 && !!nowMsgs[0] && oldMsgs.length > 0 && oldMsgs.every((m) => m === nowMsgs[0]);
