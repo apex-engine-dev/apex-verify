@@ -902,6 +902,8 @@ test("a shared setup error is traced to the project file that raised it, not the
     { file: "/tmp/p/src/openjarvis/core/registry.py", line: 88 },
     { file: "/tmp/p/src/openjarvis/core/credentials.py", line: 40 },
   ]);
+  // pytest's coloured long format: colour codes between the file and its line number (measured: OpenJarvis).
+  assert.deepEqual(raisedIn("\x1b[1m\x1b[31m/tmp/p/src/pkg/creds.py\x1b[0m:96: in save\n\x1b[1m\x1b[31m/tmp/p/src/pkg/creds.py\x1b[0m:41: ValueError\n\x1b[1m\x1b[31mtests/test_apex_task_check.py\x1b[0m:9: ", (f) => /apex_task_check/.test(f)), [{ file: "/tmp/p/src/pkg/creds.py", line: 41 }]);
   assert.deepEqual(raisedIn("    at f (/w/src/a.ts:7:3)\n    at g (/w/test/apex-task-check.test.ts:2:1)", (f) => /apex-task-check/.test(f)), [{ file: "/w/src/a.ts", line: 7 }]);
 });
 
@@ -914,4 +916,10 @@ test("a short module name finds related tests only next to its folder (real bug 
   write(d, "tests/cli/test_other.py", "def test_x():\n    ask = 1\n    task = 2\n");
   const got = await relatedTestFiles(d, [{ path: "src/openjarvis/cli/ask.py" }], 25, true);
   assert.deepEqual([...got].sort(), ["tests/cli/test_ask_cmd.py", "tests/cli/test_dotted.py"]);
+});
+
+test("an error raised for each check's own made-up name counts as one shared setup error", async () => {
+  const { sharedErrors } = await import("./verify.js");
+  assert.equal(sharedErrors(["ValueError: Unknown key 'A' for 'x'"], ["ValueError: Unknown key 'B' for 'y'"]), "ValueError: Unknown key 'A' for 'x'");
+  assert.equal(sharedErrors(["AssertionError: # != #"], ["KeyError: 'b'"]), "");
 });

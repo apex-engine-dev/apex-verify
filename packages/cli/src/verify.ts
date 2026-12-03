@@ -30,13 +30,23 @@ export function setupErrors(out: string): string {
  */
 export function raisedIn(out: string, isCheck: (p: string) => boolean): Array<{ file: string; line: number }> {
   const hits: Array<{ file: string; line: number }> = [];
-  for (const m of out.matchAll(/File "([^"]+)", line (\d+)|\(?((?:\/|[A-Za-z]:\\)[^\s():]+\.(?:[cm]?[jt]sx?|py)):(\d+)(?::\d+)?\)?/g)) {
+  // pytest colours its frames: the colour codes sit between a file and its line number (measured: OpenJarvis, no frame found).
+  for (const m of out.replace(/\x1b\[[0-9;]*m/g, "").matchAll(/File "([^"]+)", line (\d+)|\(?((?:\/|[A-Za-z]:\\)[^\s():]+\.(?:[cm]?[jt]sx?|py)):(\d+)(?::\d+)?\)?/g)) {
     const file = (m[1] ?? m[3] ?? "").replace(/\\/g, "/"), line = Number(m[2] ?? m[4]);
     if (!file || /(?:site-packages|dist-packages|node_modules|\/lib\/python\d|<frozen|node:internal)/.test(file) || isCheck(file)) continue;
     hits.push({ file, line });
   }
   const seen = new Set<string>();
   return hits.reverse().filter((h) => !seen.has(h.file) && seen.add(h.file)).slice(0, 2);
+}
+
+/** Failure messages the new code shares with the old: they come from the check's own setup, not from the change. Quoted
+ *  values are masked, so one error raised for each check's own made-up name is still one shared error (measured:
+ *  OpenJarvis, "Unknown credential key 'X' for tool 'Y'" with a new X, Y in every check). */
+export function sharedErrors(now: string[], old: string[]): string {
+  const shape = (m: string) => process.env.APEX_SHAPE_MATCH === "0" ? m : m.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, "'…'");
+  const oldShapes = new Set(old.map(shape));
+  return [...new Set(now.filter((m) => m && (old.includes(m) || oldShapes.has(shape(m)))))].slice(0, 3).join("\n");
 }
 
 /** Tool warnings that say nothing about a check (ts-jest's config WARN lines filled caprover's evidence, hiding the failing
@@ -878,7 +888,16 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         const text = rel ? await fs.readFile(path.join(croot.orig, rel), "utf8").catch(() => "") : "";
         if (!text || looksSecret(rel)) continue;
         const lines = text.split("\n"), from = Math.max(0, h.line - 60);
-        parts.push(`The error is raised in ${rel} (line ${h.line}); its original code there, for the names it accepts:\n${lines.slice(from, h.line + 20).join("\n").slice(0, 5000)}`);
+        const shown = lines.slice(from, h.line + 20).join("\n");
+        // A constant the code there reads (the table of accepted names) is often defined further up the file: add it.
+        const consts = [...new Set(shown.match(/\b[A-Z][A-Z0-9_]{2,}\b/g) ?? [])].map((n) => {
+          const at = lines.findIndex((l, i) => (i < from || i >= h.line + 20) && new RegExp(`^(?:export\\s+)?(?:const\\s+|let\\s+)?${n}\\s*(?::[^=]+)?=`).test(l));
+          if (at < 0) return "";
+          let end = at; while (end < lines.length - 1 && end - at < 80 && !/^\S/.test(lines[end + 1] ?? "") === true) end++;
+          if (/^[\])}]/.test(lines[end + 1] ?? "")) end++;
+          return lines.slice(at, end + 1).join("\n");
+        }).filter(Boolean).join("\n\n");
+        parts.push(`The error is raised in ${rel} (line ${h.line}); its original code there, for the names it accepts:\n${shown.slice(0, 5000)}${consts ? `\n\nConstants it reads, from the same file:\n${consts.slice(0, 4000)}` : ""}`);
       }
       return parts.join("\n\n");
     };
@@ -900,9 +919,10 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         // The engine turns a failed model call into "no answer"; keep the checker's own error so the report can say why.
         let checkerError = "", draftWhy = "";
         const seen: ModelClient = { async *stream(req) { for await (const ev of ck.client.stream(req)) { if (ev.type === "error") checkerError = ev.message; yield ev; } } };
+        // What a fresh set is told to avoid is part of the key too: a sharper hint must not reuse checks written without it.
         // The check writer's own instructions are part of the key: after an upgrade that changes them, checks written by the
         // older writer are not reused (measured: OpenJarvis, a coverage rule added to the writer never ran on a cached task).
-        const key = sha(JSON.stringify([WRITER, o.task, ck.model, o.standardCases === true, fresh, ...(variant ? [variant] : []), [...(await readTree(c.orig)).entries()].map(([p, t]) => [p, sha(t)])]));
+        const key = sha(JSON.stringify([WRITER, o.task, ck.model, o.standardCases === true, fresh, ...(variant ? [variant] : []), ...(avoid ? [sha(avoid)] : []), [...(await readTree(c.orig)).entries()].map(([p, t]) => [p, sha(t)])]));
         if (o.cache !== false) { draft = await readDraft(key, cr.command, ck.cacheSecret); if (draft) say("checks: reused from an earlier run on the same task and code"); }
         for (let i = 0; i < (o.attempts ?? 2) && !draft; i++) {
           draft = await draftAcceptance({ hidden: looksSecret, gateway: seen, model: ck.model, root: croot.orig, task: o.task, testCommand: cr.command, ...(croot.hoist ? { hoist: croot.hoist, ...(pkgRel ? { pkg: pkgRel } : {}) } : {}), timeoutSec: timeout, signal: o.signal, standardCases: o.standardCases === true, freshInputs: fresh, filesOnly, ...(avoid ? { avoid } : {}), onFail: (w) => { draftWhy = w; } }).catch(() => null);
@@ -1014,7 +1034,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
               // never the second look's reasoning or the values seen on the new code, which come from the change.
               // Plus any failure message the old code produced word for word too: it comes from the check's own setup,
               // not from the change (measured: apexcharts, "chart type bar is not registered", which no setup pattern names).
-              const shared = [...new Set(nowMsgs.filter((m) => m && oldMsgs.includes(m)))].slice(0, 3).join("\n");
+              const shared = sharedErrors(nowMsgs, oldMsgs);
               await checkWith(ck, T2, (r) => r2.push(r), 1, [setupErrors(T.failures), shared && `every failing check failed with this same error on the original code too: ${shared}`, shared && process.env.APEX_RAISED_IN !== "0" ? await raisedSource(draft.original.output ?? "") : ""].filter(Boolean).join("\n"));
               if (T2.written && !r2.length && T2.failedOnOldCode && T2.failed === 0 && T2.passed > 0) {
                 warnings.push(`a first set of checks had a check the second look judged wrong (${trim(why, 200)}); a fresh, independent set written from the task fails on the old code and passes on the new`);
