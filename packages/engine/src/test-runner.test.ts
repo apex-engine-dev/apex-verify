@@ -203,3 +203,16 @@ test("the check writer is told not to require private names a correct change may
   assert.match(p, /never require a private name/);
   assert.match(p, /unless the task names it as the thing to change/);
 });
+
+test("the check writer is told to read a value where it lives, not search an object's printed text", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  const p = acceptancePrompt("Forward the supplied tools to the generation config", "tests/test_apex_task_check.py", true);
+  assert.match(p, /Read a value where it lives/);
+  assert.match(p, /never search the printed text/);
+});
+
+test("the check writer is told not to swallow exceptions into a failed assertion", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  const p = acceptancePrompt("web_search should return content with every agent", "tests/test_apex_task_check.py", true);
+  assert.match(p, /Never catch an exception inside a test/);
+});

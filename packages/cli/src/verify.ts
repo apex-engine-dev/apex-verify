@@ -215,10 +215,11 @@ export async function relatedTestFiles(dir: string, changes: Array<{ path: strin
   if (!stems.length) return [];
   const re = new RegExp(`(?:^|[^A-Za-z0-9_])(?:${stems.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?:[^A-Za-z0-9_]|$)`);
   const out: string[] = [];
+  const cap = Math.max(max, 200);
   const walk = async (d: string, rel: string, depth: number): Promise<void> => {
-    if (depth > 6 || out.length >= max) return;
+    if (depth > 6 || out.length >= cap) return;
     for (const e of await fs.readdir(d, { withFileTypes: true }).catch(() => [])) {
-      if (out.length >= max) return;
+      if (out.length >= cap) return;
       if (e.name.startsWith(".") || e.name === "node_modules" || isJunkPath([e.name])) continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) await walk(path.join(d, e.name), r, depth + 1);
@@ -226,7 +227,11 @@ export async function relatedTestFiles(dir: string, changes: Array<{ path: strin
     }
   };
   await walk(dir, "", 0);
-  return out;
+  // Closest first, so a smaller set keeps the most relevant files: a test file named after a changed module, then one in
+  // a tests/ tree (not examples or docs), then the rest in the order found.
+  const named = (r: string) => stems.some((s) => path.basename(r).toLowerCase().includes(s.toLowerCase()));
+  const rank = (r: string) => (named(r) ? 0 : 2) + (/(^|\/)(tests?|__tests__|spec)\//.test(r) ? 0 : 1);
+  return out.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).slice(0, max).map((x) => x.r);
 }
 
 async function typecheckRun(tc: { file: string; args: string[] }, dir: string, timeoutSec: number, signal?: AbortSignal) {
@@ -619,12 +624,20 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
       const limit = Math.max(timeout, runner.timeoutSec ?? 0);
       const narrowable = /^(?:node|npx|pytest|jest|vitest|mocha)$|python/.test(path.basename(runner.command[0] ?? "")) && !(runner.command[0] !== "node" && !/python/.test(runner.command[0] ?? "") && runner.command.some((a) => /^(?:run|test)$/.test(a)));
       if (!multi && narrowable && (after as { seconds?: number }).seconds !== undefined && (after as { seconds: number }).seconds >= limit * 0.95 && process.env.APEX_SCOPE !== "0") {
-        const files = await relatedTestFiles(tdir.next, c.changes, 25, /python|pytest/.test(runner.command.join(" ")));
+        // The narrowed run can time out too (measured: OpenJarvis, 25 related files took over 6 minutes, so old and new code
+        // both read "0 passed, 1 failed" and the baseline looked broken): then fewer, closer files, down to 3.
+        const timedOut = (r: unknown) => (r as { seconds?: number }).seconds !== undefined && (r as { seconds: number }).seconds >= limit * 0.95;
+        for (const n of process.env.APEX_SCOPE_SHRINK === "0" ? [25] : [25, 8, 3]) {
+        if (n < 25 && !timedOut(after)) break;
+        const files = await relatedTestFiles(tdir.next, c.changes, n, /python|pytest/.test(runner.command.join(" ")));
+        if (n < 25 && files.length >= (scoped ? scoped.length - runner.command.length : Infinity)) break;
         if (files.length) {
+          if (n < 25) warnings.pop();
           scoped = [...runner.command, ...files];
           warnings.push(`the project's full test suite did not finish within ${limit}s, so only the ${files.length} test file${files.length === 1 ? "" : "s"} that mention${files.length === 1 ? "s" : ""} the changed code ran: ${files.slice(0, 4).join(", ")}${files.length > 4 ? ", ..." : ""}`);
           report.tests.command = scoped.join(" ");
           after = await runSide(c.next, tdir.next);
+        }
         }
       }
       const aOut = readTestOutput(after.output, after.exitCode !== 0);

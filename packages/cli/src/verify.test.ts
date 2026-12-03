@@ -875,3 +875,15 @@ test("a check that fails only because a third-party package is not installed is 
   assert.equal(r.verdict, "ready", JSON.stringify([r.reasons, r.warnings]));
   assert.ok(r.warnings.some((w) => /set aside/.test(w) && /apex-not-installed-pkg/.test(w)), JSON.stringify(r.warnings));
 });
+
+test("related test files come closest first, so a smaller set keeps the most relevant (real bug fix: OpenJarvis)", async () => {
+  const { relatedTestFiles } = await import("./verify.js");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "apex-rel-"));
+  for (const x of ["examples/demo", "tests/engine", "tests/misc"]) fs.mkdirSync(path.join(d, x), { recursive: true });
+  write(d, "examples/demo/test_gen.py", "from openjarvis.engine.cloud import x\n");
+  write(d, "tests/misc/test_pricing.py", "from openjarvis.engine.cloud import x\n");
+  write(d, "tests/engine/test_cloud_stream.py", "from openjarvis.engine.cloud import x\n");
+  const changes = [{ path: "src/openjarvis/engine/cloud.py" }];
+  assert.deepEqual(await relatedTestFiles(d, changes, 3, true), ["tests/engine/test_cloud_stream.py", "tests/misc/test_pricing.py", "examples/demo/test_gen.py"]);
+  assert.deepEqual(await relatedTestFiles(d, changes, 1, true), ["tests/engine/test_cloud_stream.py"]);
+});
