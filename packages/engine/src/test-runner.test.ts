@@ -196,3 +196,10 @@ test("a cache folder linked to another disk is writable in the sandbox through i
   symlinkSync(ext, path.join(caches, "go-build")); symlinkSync(secret, path.join(caches, "sneaky"));
   assert.deepEqual(linkedCaches([caches], home), [ext]);
 });
+
+test("the check writer is told not to require private names a correct change may never touch", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  const p = acceptancePrompt("Allow two search calls, or make the pattern match both phrasings", "tests/test_apex_task_check.py", true);
+  assert.match(p, /never require a private name/);
+  assert.match(p, /unless the task names it as the thing to change/);
+});

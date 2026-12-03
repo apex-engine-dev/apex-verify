@@ -390,6 +390,13 @@ export async function collectChange(o: { dir: string; base?: string; diffFile?: 
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+/** The third-party package a test failure says is missing (Python's "No module named", Node's "Cannot find module/package"), top level only; never a relative path. */
+export function missingPackage(text: string): string | null {
+  const m = text.match(/No module named ['"]([\w.]+)['"]|Cannot find (?:module|package) ['"]([^'"./][^'"]*)['"]/);
+  if (!m) return null;
+  const n = m[1] ?? m[2]!;
+  return n.startsWith("@") ? n.split("/").slice(0, 2).join("/") : n.split(/[./]/)[0]!;
+}
 /** A fingerprint of the check writer's instructions, so a cache entry from an older writer is never reused. */
 export const WRITER = createHash("sha256").update(acceptancePrompt("", "tests/x", true, true, true) + acceptancePrompt("", "test/x.test.js", false, true, true)).digest("hex").slice(0, 16);
 
@@ -880,6 +887,25 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
           T.failures = T.failedChecks.length
             ? T.failedChecks.map((x) => `check: ${x.name}${x.expected !== undefined ? `\n  expected: ${x.expected}\n  actual:   ${x.actual ?? "?"}` : `${x.message ? `\n  ${x.message}` : ""}${x.actual !== undefined ? `\n  actual:   ${x.actual}` : ""}`}`).join("\n")
             : trim(stripToolNoise(run.failures || (run.loadError ?? "")), 2000);
+          // Checks that fail only because a third-party package is not installed (the same on the old code) say nothing
+          // about the change: they are set aside and the rest decide (measured: OpenJarvis, a check importing the web
+          // server, which needs fastapi, while the other 10 checks passed). Never a package of the project's own.
+          if (T.failed > 0 && process.env.APEX_MISSING_DEP !== "0") {
+            const modOf = (x: { failure?: { message?: string; actual?: unknown } }) => missingPackage(`${x.failure?.message ?? ""}\n${String(x.failure?.actual ?? "")}`);
+            const newFail = parseTestOutcomes(run.output ?? "").filter((x) => !x.ok && !x.skipped && x.top !== false);
+            const oldOut = parseTestOutcomes(draft.original.output ?? "");
+            const oldFail = new Map(oldOut.filter((x) => !x.ok && !x.skipped).map((x) => [x.name, modOf(x)]));
+            const mods = newFail.map(modOf);
+            const own = (m: string) => [m, `${m}.py`, `src/${m}`, `lib/${m}`, `packages/${m}`].some((q) => existsSync(path.join(croot.next, q)));
+            if (newFail.length && newFail.length >= T.failed && mods.every((m, k) => m && !own(m) && oldFail.get(newFail[k]!.name) === m)) {
+              const names = new Set(newFail.map((x) => x.name));
+              warnings.push(`${newFail.length} check${newFail.length === 1 ? "" : "s"} set aside: ${newFail.length === 1 ? "it needs" : "they need"} ${[...new Set(mods)].join(", ")}, which ${new Set(mods).size === 1 ? "is" : "are"} not installed here, on the old code and the new; the other checks decide`);
+              T.failed = 0; T.failedChecks = []; T.failures = "";
+              T.failedOnOldCode = [...oldFail.keys()].some((n) => !names.has(n)) || !!draft.original.loadError;
+              T.list = T.list?.filter((x) => !names.has(x.name));
+              if (run.passed === 0) { T.written = false; return code; }
+            }
+          }
           say(`checks: ${run.passed} passed, ${T.failed} failed (${T.failedOnOldCode ? "they fail on the old code, so they can tell the difference" : "they also pass on the old code"})`);
           // Every failing check fails the same way on the old code, and no check the old code failed passes now: the checks
           // cannot tell the old code from the new, so they say nothing about the change (measured: apprise, all 9 checks

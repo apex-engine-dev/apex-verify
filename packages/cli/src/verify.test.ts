@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { ModelClient, ModelEvent } from "apex-verify-engine";
-import { verify, typeErrorLines, stripToolNoise, typeScript, beyondFloat, WRITER } from "./verify.js";
+import { verify, typeErrorLines, stripToolNoise, typeScript, beyondFloat, WRITER, missingPackage } from "./verify.js";
 import { parseVerifyArgs } from "./verify-cmd.js";
 import { renderBadge, renderMarkdown, renderSarif, renderText, exitCode } from "./report.js";
 import { lastUserPrompt } from "./hook.js";
@@ -856,4 +856,22 @@ test("the check cache key carries a fingerprint of the check writer's instructio
   const expect = createHash("sha256").update(acceptancePrompt("", "tests/x", true, true, true) + acceptancePrompt("", "test/x.test.js", false, true, true)).digest("hex").slice(0, 16);
   assert.equal(WRITER, expect);
   assert.match(WRITER, /^[0-9a-f]{16}$/);
+});
+
+test("missingPackage: the third-party package a failure names, never a relative path", () => {
+  assert.equal(missingPackage("ModuleNotFoundError: No module named 'fastapi'"), "fastapi");
+  assert.equal(missingPackage("No module named 'google.cloud.storage'"), "google");
+  assert.equal(missingPackage("Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'express' imported from /x"), "express");
+  assert.equal(missingPackage("Cannot find module '@scope/pkg/sub'"), "@scope/pkg");
+  assert.equal(missingPackage("Cannot find module './local.js'"), null);
+  assert.equal(missingPackage("AssertionError: 1 !== 2"), null);
+});
+
+test("a check that fails only because a third-party package is not installed is set aside; the rest decide", async () => {
+  const d = repo();
+  write(d, "src/slug.js", "export function slugify(s) { return String(s).toLowerCase().trim().replace(/\\s+/g, \"-\"); }\n");
+  const WITH_DEP = CHECKS.replace("\n```", "\ntest(\"through the web server\", async () => { await import(\"apex-not-installed-pkg\"); });\n```");
+  const r = await verify({ dir: d, task: TASK, checker: { client: fake(WITH_DEP), model: "m" }, cache: false });
+  assert.equal(r.verdict, "ready", JSON.stringify([r.reasons, r.warnings]));
+  assert.ok(r.warnings.some((w) => /set aside/.test(w) && /apex-not-installed-pkg/.test(w)), JSON.stringify(r.warnings));
 });
