@@ -178,3 +178,21 @@ test("checks for a change made only of Python code run with pytest, even beside 
   assert.equal((await checksOnlyRunner(d, ["pkg/cli.py"]))?.kind, "pytest");
   assert.equal((await checksOnlyRunner(d, ["web/app.js"]))?.kind, "node");
 });
+
+test("the check writer is told to cover every place the task names, including one named only in passing in the title", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  const p = acceptancePrompt("OpenRouter (and Atlas Cloud) tool_calls use nested shape", "tests/test_apex_task_check.py", true);
+  assert.match(p, /its title included/);
+  assert.match(p, /in parentheses/);
+  assert.match(p, /list them all in a comment at the top of the file/);
+});
+
+test("a cache folder linked to another disk is writable in the sandbox through its target, never a folder in home", async () => {
+  const { linkedCaches } = await import("./test-runner.js");
+  const { mkdtempSync, mkdirSync, symlinkSync, realpathSync } = await import("node:fs");
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "apex-lc-")));
+  const home = path.join(root, "home"), caches = path.join(home, "Library", "Caches"), ext = path.join(root, "ext", "go-build"), secret = path.join(home, ".ssh");
+  mkdirSync(caches, { recursive: true }); mkdirSync(ext, { recursive: true }); mkdirSync(secret, { recursive: true });
+  symlinkSync(ext, path.join(caches, "go-build")); symlinkSync(secret, path.join(caches, "sneaky"));
+  assert.deepEqual(linkedCaches([caches], home), [ext]);
+});

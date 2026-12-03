@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { isJunkPath, testSandboxAvailable, testSandboxProfile, inTestSandbox, runEnv, checkCommand, frameworkCheckCommand, checksOnlyRunner, copyProject, parseTestOutcomes, runCommand, detectTestRunner, draftAcceptance, judgeFailingChecks, setupOnly, readTestOutput, runAcceptance, runTests, missingTool, type ModelClient, type TestRunner } from "apex-verify-engine";
+import { acceptancePrompt, isJunkPath, testSandboxAvailable, testSandboxProfile, inTestSandbox, runEnv, checkCommand, frameworkCheckCommand, checksOnlyRunner, copyProject, parseTestOutcomes, runCommand, detectTestRunner, draftAcceptance, judgeFailingChecks, setupOnly, readTestOutput, runAcceptance, runTests, missingTool, type ModelClient, type TestRunner } from "apex-verify-engine";
 import { assertSafeDiff } from "./safe-diff.js";
 import { looksSecret, redactingClient } from "./redact.js";
 import { readRegularFile, stateDir, writePrivateFile } from "./state.js";
@@ -390,6 +390,8 @@ export async function collectChange(o: { dir: string; base?: string; diffFile?: 
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+/** A fingerprint of the check writer's instructions, so a cache entry from an older writer is never reused. */
+export const WRITER = createHash("sha256").update(acceptancePrompt("", "tests/x", true, true, true) + acceptancePrompt("", "test/x.test.js", false, true, true)).digest("hex").slice(0, 16);
 
 /** A cheap fingerprint of an installed node_modules (path, size and modification time of up to 60,000 entries; tool caches left out). */
 export async function nodeModulesStamp(dir: string): Promise<string | null> {
@@ -842,7 +844,9 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         // The engine turns a failed model call into "no answer"; keep the checker's own error so the report can say why.
         let checkerError = "", draftWhy = "";
         const seen: ModelClient = { async *stream(req) { for await (const ev of ck.client.stream(req)) { if (ev.type === "error") checkerError = ev.message; yield ev; } } };
-        const key = sha(JSON.stringify([o.task, ck.model, o.standardCases === true, fresh, ...(variant ? [variant] : []), [...(await readTree(c.orig)).entries()].map(([p, t]) => [p, sha(t)])]));
+        // The check writer's own instructions are part of the key: after an upgrade that changes them, checks written by the
+        // older writer are not reused (measured: OpenJarvis, a coverage rule added to the writer never ran on a cached task).
+        const key = sha(JSON.stringify([WRITER, o.task, ck.model, o.standardCases === true, fresh, ...(variant ? [variant] : []), [...(await readTree(c.orig)).entries()].map(([p, t]) => [p, sha(t)])]));
         if (o.cache !== false) { draft = await readDraft(key, cr.command, ck.cacheSecret); if (draft) say("checks: reused from an earlier run on the same task and code"); }
         for (let i = 0; i < (o.attempts ?? 2) && !draft; i++) {
           draft = await draftAcceptance({ hidden: looksSecret, gateway: seen, model: ck.model, root: croot.orig, task: o.task, testCommand: cr.command, ...(croot.hoist ? { hoist: croot.hoist, ...(pkgRel ? { pkg: pkgRel } : {}) } : {}), timeoutSec: timeout, signal: o.signal, standardCases: o.standardCases === true, freshInputs: fresh, filesOnly, ...(avoid ? { avoid } : {}), onFail: (w) => { draftWhy = w; } }).catch(() => null);

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { ModelClient, ModelEvent } from "apex-verify-engine";
-import { verify, typeErrorLines, stripToolNoise, typeScript, beyondFloat } from "./verify.js";
+import { verify, typeErrorLines, stripToolNoise, typeScript, beyondFloat, WRITER } from "./verify.js";
 import { parseVerifyArgs } from "./verify-cmd.js";
 import { renderBadge, renderMarkdown, renderSarif, renderText, exitCode } from "./report.js";
 import { lastUserPrompt } from "./hook.js";
@@ -848,4 +848,12 @@ test("beyondFloat: numbers past 2^53 a few float steps apart, and nothing else",
   assert.equal(beyondFloat("100", "101"), false);
   assert.equal(beyondFloat("11959798385860454000", "11959798385860000000"), false);
   assert.equal(beyondFloat("abc", "abd"), false);
+});
+
+test("the check cache key carries a fingerprint of the check writer's instructions", async () => {
+  const { acceptancePrompt } = await import("apex-verify-engine");
+  const { createHash } = await import("node:crypto");
+  const expect = createHash("sha256").update(acceptancePrompt("", "tests/x", true, true, true) + acceptancePrompt("", "test/x.test.js", false, true, true)).digest("hex").slice(0, 16);
+  assert.equal(WRITER, expect);
+  assert.match(WRITER, /^[0-9a-f]{16}$/);
 });

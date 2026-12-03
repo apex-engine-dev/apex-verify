@@ -1,6 +1,6 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { inWindowsSandbox, winSandboxSpec, WIN_PREFIX } from "./sandbox-windows.js";
-import { constants as fsConstants, existsSync, mkdirSync, promises as fs, realpathSync } from "node:fs";
+import { constants as fsConstants, existsSync, lstatSync, mkdirSync, promises as fs, readdirSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -51,6 +51,25 @@ async function canRun(cmd: string, args: string[]): Promise<boolean> {
  * `native` says the project's own tests run with that same runner (node:test or pytest), so its test files can be
  * run one by one this way too; false for jest, vitest or mocha behind `npm test`.
  */
+/** Folders a cache folder's direct entries link to, outside the home folder (moved caches); never a private folder. */
+export function linkedCaches(roots: string[], home: string): string[] {
+  const out = new Set<string>();
+  for (const r of roots) {
+    let names: string[] = [];
+    try { names = readdirSync(r); } catch { continue; }
+    for (const n of names) {
+      const p = path.join(r, n);
+      try {
+        if (!lstatSync(p).isSymbolicLink()) continue;
+        const t = realpathSync(p);
+        if (!statSync(t).isDirectory() || t === "/" || (home && (t === home || t.startsWith(home + path.sep)))) continue;
+        out.add(t);
+      } catch { /* a broken link */ }
+    }
+  }
+  return [...out];
+}
+
 export function checkCommand(testCommand: string[], file: string): { run: string[]; py: boolean; native: boolean } | null {
   const joined = testCommand.join(" ");
   if (/\bpytest\b/.test(joined)) {
@@ -476,6 +495,9 @@ export function testSandboxProfile(o: { writable: string[]; readable?: string[];
     path.join(path.dirname(real(os.tmpdir())), "C"),
     ...[env.GOCACHE, env.GOMODCACHE, env.UV_CACHE_DIR, env.XDG_CACHE_HOME, env.npm_config_cache].filter((v): v is string => Boolean(v && path.isAbsolute(v))),
   ].filter((p) => existsSync(p)).map(real);
+  // A cache folder moved to another disk and linked back (~/Library/Caches/go-build -> /Volumes/x/go-build) is written
+  // through its target: allow those targets too, but only outside the home folder, so a link can never open a private folder.
+  caches.push(...linkedCaches(caches, h));
   for (const dir of inHome(".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".config/gcloud", ".config/gh", ".config/op", ".claude", ".codex", ".gemini", ".cursor", ".config/github-copilot", ".config/anthropic", ".openai", "Library/Keychains", "Library/Cookies", "Library/Application Support", "Library/Mail", "Library/Messages", "Library/Safari")) lines.push(`(deny file-read* (subpath ${q(dir)}))`);
   for (const file of inHome(".netrc", ".npmrc", ".pypirc", ".git-credentials", ".yarnrc.yml", ".cargo/credentials", ".cargo/credentials.toml", ".pgpass", ".vault-token", ".zsh_history", ".bash_history", ".python_history", ".node_repl_history")) lines.push(`(deny file-read* (literal ${q(file)}))`);
   // Dotfiles directly in the home folder (shell profiles with exported tokens, tool configs, histories) are not readable,
