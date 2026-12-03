@@ -887,3 +887,31 @@ test("related test files come closest first, so a smaller set keeps the most rel
   assert.deepEqual(await relatedTestFiles(d, changes, 3, true), ["tests/engine/test_cloud_stream.py", "tests/misc/test_pricing.py", "examples/demo/test_gen.py"]);
   assert.deepEqual(await relatedTestFiles(d, changes, 1, true), ["tests/engine/test_cloud_stream.py"]);
 });
+
+test("a shared setup error is traced to the project file that raised it, not the check or an installed package (real case: OpenJarvis)", async () => {
+  const { raisedIn } = await import("./verify.js");
+  const out = [
+    'tests/cli/test_apex_task_check.py:12: in test_x',
+    '  File "/tmp/p/tests/cli/test_apex_task_check.py", line 12, in test_x',
+    '  File "/tmp/p/src/openjarvis/core/credentials.py", line 40, in save_credential',
+    '  File "/tmp/p/src/openjarvis/core/registry.py", line 88, in check_key',
+    '  File "/tmp/p/.venv/lib/python3.13/site-packages/tomllib/_parser.py", line 5, in load',
+    "    at check (/tmp/p/node_modules/x/index.js:3:1)",
+  ].join("\n");
+  assert.deepEqual(raisedIn(out, (f) => /apex_task_check/.test(f)), [
+    { file: "/tmp/p/src/openjarvis/core/registry.py", line: 88 },
+    { file: "/tmp/p/src/openjarvis/core/credentials.py", line: 40 },
+  ]);
+  assert.deepEqual(raisedIn("    at f (/w/src/a.ts:7:3)\n    at g (/w/test/apex-task-check.test.ts:2:1)", (f) => /apex-task-check/.test(f)), [{ file: "/w/src/a.ts", line: 7 }]);
+});
+
+test("a short module name finds related tests only next to its folder (real bug fix: OpenJarvis cli/ask.py)", async () => {
+  const { relatedTestFiles } = await import("./verify.js");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "apex-rel-"));
+  fs.mkdirSync(path.join(d, "tests/cli"), { recursive: true });
+  write(d, "tests/cli/test_ask_cmd.py", "from openjarvis.cli import ask\n");
+  write(d, "tests/cli/test_dotted.py", "import openjarvis.cli.ask as a\n");
+  write(d, "tests/cli/test_other.py", "def test_x():\n    ask = 1\n    task = 2\n");
+  const got = await relatedTestFiles(d, [{ path: "src/openjarvis/cli/ask.py" }], 25, true);
+  assert.deepEqual([...got].sort(), ["tests/cli/test_ask_cmd.py", "tests/cli/test_dotted.py"]);
+});

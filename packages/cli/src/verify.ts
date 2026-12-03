@@ -22,6 +22,23 @@ export function setupErrors(out: string): string {
   return [...new Set(out.split("\n").filter((l) => re.test(l)).map((l) => l.trim().replace(/\/(?:private\/)?(?:var|tmp)\/[^\s'"]+\/(?:p|n|o)\//g, "")))].slice(0, 8).join("\n").slice(0, 1200);
 }
 
+/**
+ * Where the checks' own setup error was raised inside the project (not the check file, not an installed package): the
+ * project file and line from a Python traceback or a JS stack, deepest first. Its original code goes to a fresh set of
+ * checks, so it can use names the project accepts (measured: OpenJarvis, every check saved a credential under a made-up
+ * key, "Unknown credential key 'TOKEN' for tool 'notes'", and the fresh set made up others).
+ */
+export function raisedIn(out: string, isCheck: (p: string) => boolean): Array<{ file: string; line: number }> {
+  const hits: Array<{ file: string; line: number }> = [];
+  for (const m of out.matchAll(/File "([^"]+)", line (\d+)|\(?((?:\/|[A-Za-z]:\\)[^\s():]+\.(?:[cm]?[jt]sx?|py)):(\d+)(?::\d+)?\)?/g)) {
+    const file = (m[1] ?? m[3] ?? "").replace(/\\/g, "/"), line = Number(m[2] ?? m[4]);
+    if (!file || /(?:site-packages|dist-packages|node_modules|\/lib\/python\d|<frozen|node:internal)/.test(file) || isCheck(file)) continue;
+    hits.push({ file, line });
+  }
+  const seen = new Set<string>();
+  return hits.reverse().filter((h) => !seen.has(h.file) && seen.add(h.file)).slice(0, 2);
+}
+
 /** Tool warnings that say nothing about a check (ts-jest's config WARN lines filled caprover's evidence, hiding the failing
  *  check itself). */
 export function stripToolNoise(out: string): string {
@@ -212,8 +229,13 @@ async function typecheckCommand(dir: string): Promise<{ file: string; args: stri
 export async function relatedTestFiles(dir: string, changes: Array<{ path: string }>, max = 25, py = false): Promise<string[]> {
   const changed = new Set(changes.map((x) => x.path.replace(/\\/g, "/")));
   const stems = [...new Set(changes.filter((x) => !isTestFile(x.path)).map((x) => path.basename(x.path).replace(/\.[^.]+$/, "")).filter((s) => s.length >= 4 && !/^(index|main|utils?|init|__init__|types?|config|common|helpers?)$/i.test(s)))];
-  if (!stems.length) return [];
-  const re = new RegExp(`(?:^|[^A-Za-z0-9_])(?:${stems.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?:[^A-Za-z0-9_]|$)`);
+  // A short module name ("ask", "db") matches too much on its own: it counts only next to its folder, as a dotted or
+  // slashed path ("cli.ask", "cli/ask") or an import from it ("from openjarvis.cli import ask"). Measured: OpenJarvis,
+  // a fix to cli/ask.py found no related files, so the 24-minute suite timed out and read "0 passed, 1 failed".
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const short = process.env.APEX_SHORT_STEMS === "0" ? [] : [...new Set(changes.filter((x) => !isTestFile(x.path)).map((x) => ({ dir: path.basename(path.dirname(x.path)), stem: path.basename(x.path).replace(/\.[^.]+$/, "") })).filter((x) => x.stem.length >= 2 && x.stem.length < 4 && x.dir.length >= 2 && x.dir !== "." && !/^(index|main|init|__init__)$/i.test(x.stem)).map((x) => `${esc(x.dir)}(?:[./]|\\s+import\\s+(?:[\\w, ]*,\\s*)?)${esc(x.stem)}`))];
+  if (!stems.length && !short.length) return [];
+  const re = new RegExp(`(?:^|[^A-Za-z0-9_])(?:${[...stems.map(esc), ...short].join("|")})(?:[^A-Za-z0-9_]|$)`);
   const out: string[] = [];
   const cap = Math.max(max, 200);
   const walk = async (d: string, rel: string, depth: number): Promise<void> => {
@@ -846,6 +868,20 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
     type Checker = { client: ModelClient; model: string; cacheSecret?: string };
     type ChecksRec = VerifyReport["checks"];
     // variant 1 is an independent second draft (experiment APEX_EXP_DRAFTS=2): other inputs than the first, its own cache entry.
+    // The original code around where a shared setup error was raised (relative to the original copy; never the change).
+    const raisedSource = async (out: string): Promise<string> => {
+      const parts: string[] = [];
+      for (const h of raisedIn(out, (f) => /apex[_-]task[_-]check/.test(f))) {
+        const m = /(?:^|\/)((?:src|lib|app|packages|tests?)\/.+|[^/]+\.(?:py|[cm]?[jt]sx?))$/.exec(h.file);
+        const own = [croot.orig, croot.next].map((r) => r.replace(/\\/g, "/") + "/").find((r) => h.file.startsWith(r));
+        const rel = own ? h.file.slice(own.length) : m ? m[1]! : "";
+        const text = rel ? await fs.readFile(path.join(croot.orig, rel), "utf8").catch(() => "") : "";
+        if (!text || looksSecret(rel)) continue;
+        const lines = text.split("\n"), from = Math.max(0, h.line - 60);
+        parts.push(`The error is raised in ${rel} (line ${h.line}); its original code there, for the names it accepts:\n${lines.slice(from, h.line + 20).join("\n").slice(0, 5000)}`);
+      }
+      return parts.join("\n\n");
+    };
     const checkWith = async (ck: Checker, T: ChecksRec, push: (r: Reason) => void, variant = 0, avoid = ""): Promise<string> => {
       const fresh = (o.freshInputs === true) !== (variant === 1);
       let code = "";
@@ -979,7 +1015,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
               // Plus any failure message the old code produced word for word too: it comes from the check's own setup,
               // not from the change (measured: apexcharts, "chart type bar is not registered", which no setup pattern names).
               const shared = [...new Set(nowMsgs.filter((m) => m && oldMsgs.includes(m)))].slice(0, 3).join("\n");
-              await checkWith(ck, T2, (r) => r2.push(r), 1, [setupErrors(T.failures), shared && `every failing check failed with this same error on the original code too: ${shared}`].filter(Boolean).join("\n"));
+              await checkWith(ck, T2, (r) => r2.push(r), 1, [setupErrors(T.failures), shared && `every failing check failed with this same error on the original code too: ${shared}`, shared && process.env.APEX_RAISED_IN !== "0" ? await raisedSource(draft.original.output ?? "") : ""].filter(Boolean).join("\n"));
               if (T2.written && !r2.length && T2.failedOnOldCode && T2.failed === 0 && T2.passed > 0) {
                 warnings.push(`a first set of checks had a check the second look judged wrong (${trim(why, 200)}); a fresh, independent set written from the task fails on the old code and passes on the new`);
                 Object.assign(T, T2);
