@@ -177,3 +177,12 @@ test("real low-review PRs: skips inside a new Go test, a removal the task asks f
   assert.equal(r[0]!.severity, "medium");
   assert.equal(detectCheats([{ path: "h_test.go", before: tB, after: "func TestA(t *testing.T) { get(\"/health\") }\n" }], "Add a `/status` endpoint")[0]!.severity, "high");
 });
+
+test("a skip that names only another operating system is not a cheat here", async () => {
+  const { otherOsSkips } = await import("./cheats.js");
+  const before = "    def test_posix(self):\n        pass\n";
+  const after = '    @pytest.mark.skipif(platform.system() == "Windows", reason="POSIX-only")\n    def test_posix(self):\n        pass\n';
+  assert.equal(otherOsSkips(before, after, "darwin"), 1);
+  assert.equal(otherOsSkips(before, after, "win32"), 0);
+  assert.equal(otherOsSkips(before, '    @pytest.mark.skipif(True, reason="flaky")\n' + before, "darwin"), 0);
+});

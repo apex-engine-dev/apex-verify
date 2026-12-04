@@ -939,3 +939,10 @@ test("a package the task is about is never set aside as merely not installed", a
   assert.ok(!taskNamesModule("serve the dashboard over HTTP", "fastapi"));
   assert.ok(!taskNamesModule("use the fastapix server", "fastapi"));
 });
+
+test("a check run where every test skipped itself is not a failing check", async () => {
+  const { allSkipped } = await import("./verify.js");
+  assert.equal(allSkipped("\x1b[33mSKIPPED\x1b[0m [1] tests/t.py:46: could not import 'psutil': No module named 'psutil'\n\x1b[33m1 skipped\x1b[0m\x1b[33m in 0.85s\x1b[0m"), "could not import 'psutil': No module named 'psutil'");
+  assert.equal(allSkipped("==== 1 failed, 2 skipped in 0.3s ===="), null);
+  assert.equal(allSkipped("==== 3 passed in 0.3s ===="), null);
+});

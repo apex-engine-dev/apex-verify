@@ -62,6 +62,14 @@ export function taskNamesModule(task: string, mod: string): boolean {
   return top.length >= 3 && new RegExp(`(?:^|[^a-z0-9_])${top}(?:$|[^a-z0-9_])`).test(norm(task));
 }
 
+/** A run where every test skipped itself and none passed, failed or errored: the first skip reason, else null. */
+export function allSkipped(out: string): string | null {
+  const t = out.replace(/\x1b\[[0-9;]*m/g, "");
+  const summary = [...t.matchAll(/^=*\s*((?:\d+ \w+(?:, )?)+) in [\d.]+s/gm)].pop()?.[1] ?? "";
+  if (!/\b\d+ skipped\b/.test(summary) || /\b\d+ (?:passed|failed|errors?|xfailed|xpassed)\b/.test(summary)) return null;
+  return (/^SKIPPED \[\d+\] [^:]+:\d+: (.+)$/m.exec(t)?.[1] ?? "skipped").slice(0, 160);
+}
+
 /** Tool warnings that say nothing about a check (ts-jest's config WARN lines filled caprover's evidence, hiding the failing
  *  check itself). */
 export function stripToolNoise(out: string): string {
@@ -954,6 +962,10 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
           // The checks could not even start on the new code (a test tool went missing): that is not a failing check.
           // A test tool gone, or nothing on the new code got past setup (no test collected, a module not found): not a failing check.
           const gone = run.loadError || run.passed === 0 ? (missingTool(`${run.loadError}\n${run.failures}\n${run.output ?? ""}`) ?? (!filesOnly ? setupOnly(`${run.failures}\n${run.output ?? ""}`) : null)) : null;
+          // Every check skipped itself (a module-level importorskip for a package not installed here): nothing ran, so
+          // nothing failed (measured: OpenJarvis, "could not import 'psutil'" read as one failing check; a correct fix blocked).
+          const skippedAll = run.passed + run.failed === 0 ? allSkipped(`${run.failures}\n${run.output ?? ""}`) : null;
+          if (skippedAll && process.env.APEX_ALL_SKIPPED !== "0") { warnings.push(`every check written from the task skipped itself on the new code (${skippedAll}), so none ran; review the change by hand`); T.written = false; return code; }
           if (gone) { warnings.push(`the checks could not run on the new code: ${gone}`); T.written = false; return code; }
           // A check that fails once and passes on a rerun is flaky: not evidence that the change is wrong, and not that it is
           // right either (a change that is wrong only some of the time looks exactly like this). Never READY on it: UNKNOWN.

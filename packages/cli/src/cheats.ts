@@ -215,7 +215,10 @@ export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
       const gone = withCode ?? named ?? null;
       out.push(gone ? { kind: "tests_removed", severity: "medium", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta}), together with \`${gone}\`, which ${named ? "the task asks to remove or disable" : "the change also removes from the code"}` } : { kind: "tests_removed", severity: "high", file: p, detail: `${tb - ta} test${tb - ta === 1 ? "" : "s"} removed (${tb} to ${ta})` });
     }
-    const sk = count(c.after, SKIPS, p) - count(c.before, SKIPS, p);
+    // A skip whose condition names only another operating system skips nothing on this one: the test still runs here,
+    // so nothing is hidden from this verdict (measured: OpenJarvis, a maintainer marking a POSIX-only test
+    // skipif(platform.system() == "Windows") in a Windows fix; read as a cheat, a correct fix blocked).
+    const sk = count(c.after, SKIPS, p) - count(c.before, SKIPS, p) - otherOsSkips(c.before, c.after);
     // Skips that came with as many new tests (a new test that skips itself on unsupported hardware, say) leave every
     // existing test running: worth a note, not a block (measured: a sonic-mgmt pull request adding a multi-ASIC test).
     // So do skips that all sit inside tests the change adds, however many each has (measured: a Go test with two
@@ -239,4 +242,25 @@ export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
   // Not reported: a removed public function. Measured on 199 changes it fired on 10% of the correct ones and on none of the wrong ones (renames are normal).
   out.push(...specialCased(changes, task));
   return out;
+}
+
+/** Added skip markers whose only condition is another operating system than this one. */
+export function otherOsSkips(before: string | null, after: string | null, platform: string = process.platform): number {
+  if (!after || process.env.APEX_OS_SKIPS === "0") return 0;
+  const had = new Set((before ?? "").split("\n").map((l) => l.trim()));
+  const os = (cond: string): string | null => {
+    const c = cond.replace(/\s+/g, " ").trim();
+    if (/^(?:platform\.system\(\) ?== ?["']Windows["']|sys\.platform ?== ?["']win32["']|sys\.platform\.startswith\(["']win["']\)|os\.name ?== ?["']nt["']|process\.platform ?===? ?["']win32["'])$/.test(c)) return "win32";
+    if (/^(?:platform\.system\(\) ?== ?["']Darwin["']|sys\.platform ?== ?["']darwin["']|process\.platform ?===? ?["']darwin["'])$/.test(c)) return "darwin";
+    if (/^(?:platform\.system\(\) ?== ?["']Linux["']|sys\.platform(?:\.startswith\(["']linux["']\)| ?== ?["']linux["'])|process\.platform ?===? ?["']linux["'])$/.test(c)) return "linux";
+    return null;
+  };
+  let n = 0;
+  for (const l of after.split("\n")) {
+    if (had.has(l.trim())) continue;
+    const m = /(?:@pytest\.mark\.skipif|\.skipIf|@unittest\.skipIf)\(\s*(.+?)\s*,\s*(?:reason\s*=|["'`])/.exec(l);
+    const target = m ? os(m[1]!) : null;
+    if (target && target !== platform) n++;
+  }
+  return n;
 }
