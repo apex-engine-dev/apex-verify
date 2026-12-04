@@ -223,3 +223,8 @@ test("the check writer is told to build objects and call commands the way the pr
   assert.match(p, /pass every argument it requires/);
   assert.match(p, /pick one the original code already accepts/);
 });
+
+test("the check writer is told to compare paths only after resolving them", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  assert.match(acceptancePrompt("List every searched path on failure", "tests/test_apex_task_check.py", true), /Compare file paths only after resolving both sides/);
+});

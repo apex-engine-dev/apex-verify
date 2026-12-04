@@ -946,3 +946,9 @@ test("a check run where every test skipped itself is not a failing check", async
   assert.equal(allSkipped("==== 1 failed, 2 skipped in 0.3s ===="), null);
   assert.equal(allSkipped("==== 3 passed in 0.3s ===="), null);
 });
+
+test("a name registered twice by a check is a setup error, not behaviour", async () => {
+  const { duplicateEntryError } = await import("./verify.js");
+  assert.ok(duplicateEntryError("ValueError: LearningRegistry already has an entry for 'dspy'"));
+  assert.ok(!duplicateEntryError("AssertionError: expected # demos, got #"));
+});

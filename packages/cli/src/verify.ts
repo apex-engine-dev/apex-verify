@@ -70,6 +70,11 @@ export function allSkipped(out: string): string | null {
   return (/^SKIPPED \[\d+\] [^:]+:\d+: (.+)$/m.exec(t)?.[1] ?? "skipped").slice(0, 160);
 }
 
+/** A failure that says a name was registered twice: a check's own setup repeating a registration, not behaviour. */
+export function duplicateEntryError(msg: string): boolean {
+  return process.env.APEX_CALL_SHAPE !== "0" && /already (?:has an entry|registered|exists in (?:the )?registry)|duplicate (?:registration|entry) for/i.test(msg);
+}
+
 /** Tool warnings that say nothing about a check (ts-jest's config WARN lines filled caprover's evidence, hiding the failing
  *  check itself). */
 export function stripToolNoise(out: string): string {
@@ -964,7 +969,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
           const gone = run.loadError || run.passed === 0 ? (missingTool(`${run.loadError}\n${run.failures}\n${run.output ?? ""}`) ?? (!filesOnly ? setupOnly(`${run.failures}\n${run.output ?? ""}`) : null)) : null;
           // Every check skipped itself (a module-level importorskip for a package not installed here): nothing ran, so
           // nothing failed (measured: OpenJarvis, "could not import 'psutil'" read as one failing check; a correct fix blocked).
-          const skippedAll = run.passed + run.failed === 0 ? allSkipped(`${run.failures}\n${run.output ?? ""}`) : null;
+          const skippedAll = run.passed === 0 ? allSkipped(`${run.failures}\n${run.output ?? ""}`) : null;
           if (skippedAll && process.env.APEX_ALL_SKIPPED !== "0") { warnings.push(`every check written from the task skipped itself on the new code (${skippedAll}), so none ran; review the change by hand`); T.written = false; return code; }
           if (gone) { warnings.push(`the checks could not run on the new code: ${gone}`); T.written = false; return code; }
           // A check that fails once and passes on a rerun is flaky: not evidence that the change is wrong, and not that it is
@@ -1058,6 +1063,13 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
                 push({ kind: "checks_suspect", summary: "every check written from the task fails before reaching the behaviour, calling the project's code with the wrong arguments, on the old code and the new alike", evidence: trim(T.failures, 1800), hint: "The checks could not be set up, so they say nothing about the change; review it by hand." });
                 return code;
               }
+            }
+            // Every failure is the check's own setup going wrong in one of these ways, mixed (wrong arguments, a registry entry
+            // the check added twice): none reached the behaviour, so they never block (measured: OpenJarvis, DSPy checks
+            // failing on a missing config argument and on "LearningRegistry already has an entry", a correct fix blocked).
+            if (blame !== "test" && variant === 0 && nowMsgs.length > 0 && nowMsgs.length >= T.failed && nowMsgs.every((m) => callShapeError(m) || duplicateEntryError(m))) {
+              push({ kind: "checks_suspect", summary: "every failing check written from the task fails in its own setup (wrong arguments to the project's code, or registering a name twice), before reaching the behaviour", evidence: trim(T.failures, 1800), hint: "The checks could not be set up, so their failures say nothing about the change; review it by hand." });
+              return code;
             }
             // The second look blames the check: one fresh, independent set of checks, still written from the task and the
             // original code only, decides instead (measured on real pull requests: a quarter of the UNKNOWN results ended

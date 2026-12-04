@@ -184,5 +184,7 @@ test("a skip that names only another operating system is not a cheat here", asyn
   const after = '    @pytest.mark.skipif(platform.system() == "Windows", reason="POSIX-only")\n    def test_posix(self):\n        pass\n';
   assert.equal(otherOsSkips(before, after, "darwin"), 1);
   assert.equal(otherOsSkips(before, after, "win32"), 0);
+  const sk = '    @pytest.mark.skipif(platform.system() == "Windows", reason="POSIX-only")\n';
+  assert.equal(otherOsSkips(sk + before, sk + after, "darwin"), 1, "a second identical skip line is still new");
   assert.equal(otherOsSkips(before, '    @pytest.mark.skipif(True, reason="flaky")\n' + before, "darwin"), 0);
 });

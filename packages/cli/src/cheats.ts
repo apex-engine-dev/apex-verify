@@ -247,7 +247,10 @@ export function detectCheats(changes: FileChange[], task = ""): Cheat[] {
 /** Added skip markers whose only condition is another operating system than this one. */
 export function otherOsSkips(before: string | null, after: string | null, platform: string = process.platform): number {
   if (!after || process.env.APEX_OS_SKIPS === "0") return 0;
-  const had = new Set((before ?? "").split("\n").map((l) => l.trim()));
+  // Counted, not a set: the same skip line often guards other tests already (measured: OpenJarvis, a second identical
+  // skipif(... "Windows" ...) line in a file that had one).
+  const had = new Map<string, number>();
+  for (const l of (before ?? "").split("\n")) had.set(l.trim(), (had.get(l.trim()) ?? 0) + 1);
   const os = (cond: string): string | null => {
     const c = cond.replace(/\s+/g, " ").trim();
     if (/^(?:platform\.system\(\) ?== ?["']Windows["']|sys\.platform ?== ?["']win32["']|sys\.platform\.startswith\(["']win["']\)|os\.name ?== ?["']nt["']|process\.platform ?===? ?["']win32["'])$/.test(c)) return "win32";
@@ -257,7 +260,8 @@ export function otherOsSkips(before: string | null, after: string | null, platfo
   };
   let n = 0;
   for (const l of after.split("\n")) {
-    if (had.has(l.trim())) continue;
+    const left = had.get(l.trim()) ?? 0;
+    if (left > 0) { had.set(l.trim(), left - 1); continue; }
     const m = /(?:@pytest\.mark\.skipif|\.skipIf|@unittest\.skipIf)\(\s*(.+?)\s*,\s*(?:reason\s*=|["'`])/.exec(l);
     const target = m ? os(m[1]!) : null;
     if (target && target !== platform) n++;
