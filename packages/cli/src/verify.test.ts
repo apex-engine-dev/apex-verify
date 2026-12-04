@@ -932,3 +932,10 @@ test("an error about how a check called the project is told apart from wrong beh
   assert.ok(!callShapeError("AssertionError: assert # == #"));
   assert.ok(!callShapeError("AttributeError: module has no attribute 'route'"));
 });
+
+test("a package the task is about is never set aside as merely not installed", async () => {
+  const { taskNamesModule } = await import("./verify.js");
+  assert.ok(taskNamesModule("fall back to CLI when the compiled `openjarvis-rust` extension is missing", "openjarvis_rust"));
+  assert.ok(!taskNamesModule("serve the dashboard over HTTP", "fastapi"));
+  assert.ok(!taskNamesModule("use the fastapix server", "fastapi"));
+});

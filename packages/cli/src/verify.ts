@@ -54,6 +54,14 @@ export function callShapeError(msg: string): boolean {
   return process.env.APEX_CALL_SHAPE !== "0" && /missing #? ?required (?:positional|keyword-only) argument|got an unexpected keyword argument|takes (?:from )?#?(?: to #)? positional arguments? but #? ?(?:was|were) given|is not a constructor|No such (?:command|option)/i.test(msg);
 }
 
+/** Whether the task names a package (its top-level name, with - and _ alike): then its absence is what is under test. */
+export function taskNamesModule(task: string, mod: string): boolean {
+  if (process.env.APEX_TASK_MODULE === "0") return false;
+  const norm = (x: string) => x.toLowerCase().replace(/[-_]+/g, "_");
+  const top = norm(mod.split(".")[0]!);
+  return top.length >= 3 && new RegExp(`(?:^|[^a-z0-9_])${top}(?:$|[^a-z0-9_])`).test(norm(task));
+}
+
 /** Tool warnings that say nothing about a check (ts-jest's config WARN lines filled caprover's evidence, hiding the failing
  *  check itself). */
 export function stripToolNoise(out: string): string {
@@ -963,7 +971,9 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             : trim(stripToolNoise(run.failures || (run.loadError ?? "")), 2000);
           // Checks that fail only because a third-party package is not installed (the same on the old code) say nothing
           // about the change: they are set aside and the rest decide (measured: OpenJarvis, a check importing the web
-          // server, which needs fastapi, while the other 10 checks passed). Never a package of the project's own.
+          // server, which needs fastapi, while the other 10 checks passed). Never a package of the project's own, and never one
+          // the task names: there its absence is the behaviour under test (measured: OpenJarvis, "fall back to the CLI when
+          // openjarvis-rust is missing"; the checks catching the unfixed tool were set aside and a broken copy read READY).
           if (T.failed > 0 && process.env.APEX_MISSING_DEP !== "0") {
             const modOf = (x: { failure?: { message?: string; actual?: unknown } }) => missingPackage(`${x.failure?.message ?? ""}\n${String(x.failure?.actual ?? "")}`);
             const newFail = parseTestOutcomes(run.output ?? "").filter((x) => !x.ok && !x.skipped && x.top !== false);
@@ -971,7 +981,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             const oldFail = new Map(oldOut.filter((x) => !x.ok && !x.skipped).map((x) => [x.name, modOf(x)]));
             const mods = newFail.map(modOf);
             const own = (m: string) => [m, `${m}.py`, `src/${m}`, `lib/${m}`, `packages/${m}`].some((q) => existsSync(path.join(croot.next, q)));
-            if (newFail.length && newFail.length >= T.failed && mods.every((m, k) => m && !own(m) && oldFail.get(newFail[k]!.name) === m)) {
+            if (newFail.length && newFail.length >= T.failed && mods.every((m, k) => m && !own(m) && !taskNamesModule(o.task, m) && oldFail.get(newFail[k]!.name) === m)) {
               const names = new Set(newFail.map((x) => x.name));
               warnings.push(`${newFail.length} check${newFail.length === 1 ? "" : "s"} set aside: ${newFail.length === 1 ? "it needs" : "they need"} ${[...new Set(mods)].join(", ")}, which ${new Set(mods).size === 1 ? "is" : "are"} not installed here, on the old code and the new; the other checks decide`);
               T.failed = 0; T.failedChecks = []; T.failures = "";
