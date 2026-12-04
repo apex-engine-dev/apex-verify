@@ -952,3 +952,11 @@ test("a name registered twice by a check is a setup error, not behaviour", async
   assert.ok(duplicateEntryError("ValueError: LearningRegistry already has an entry for 'dspy'"));
   assert.ok(!duplicateEntryError("AssertionError: expected # demos, got #"));
 });
+
+test("using a project-defined object as a tuple is the check's setup, a built-in None is not", async () => {
+  const { callShapeError } = await import("./verify.js");
+  assert.ok(callShapeError("TypeError: 'BgStatus' object is not iterable"));
+  assert.ok(callShapeError("TypeError: 'Result' object is not subscriptable"));
+  assert.ok(!callShapeError("TypeError: 'NoneType' object is not iterable"));
+  assert.ok(!callShapeError("TypeError: 'int' object is not subscriptable"));
+});

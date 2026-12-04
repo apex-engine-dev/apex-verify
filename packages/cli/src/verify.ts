@@ -51,7 +51,10 @@ export function sharedErrors(now: string[], old: string[]): string {
 
 /** A failure that says the caller passed the wrong arguments (Python and JavaScript wording), not that behaviour is wrong. */
 export function callShapeError(msg: string): boolean {
-  return process.env.APEX_CALL_SHAPE !== "0" && /missing #? ?required (?:positional|keyword-only) argument|got an unexpected keyword argument|takes (?:from )?#?(?: to #)? positional arguments? but #? ?(?:was|were) given|is not a constructor|No such (?:command|option)/i.test(msg);
+  return process.env.APEX_CALL_SHAPE !== "0" && /missing #? ?required (?:positional|keyword-only) argument|got an unexpected keyword argument|takes (?:from )?#?(?: to #)? positional arguments? but #? ?(?:was|were) given|is not a constructor|No such (?:command|option)/i.test(msg)
+    // Using a project-defined object as a tuple or list: the check guessed the shape of what the code returns (measured:
+    // OpenJarvis, every check unpacked a BgStatus dataclass; a correct fix blocked). Built-in types (None, int) never count.
+    || (process.env.APEX_RETURN_SHAPE !== "0" && /'(?!NoneType'|int'|float'|bool'|str'|bytes'|list'|dict'|tuple'|set'|function'|method'|type'|module')[A-Z]\w*' object is not (?:iterable|subscriptable)/.test(msg));
 }
 
 /** Whether the task names a package (its top-level name, with - and _ alike): then its absence is what is under test. */
