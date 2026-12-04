@@ -228,3 +228,13 @@ test("the check writer is told to compare paths only after resolving them", asyn
   const { acceptancePrompt } = await import("./proof-gate.js");
   assert.match(acceptancePrompt("List every searched path on failure", "tests/test_apex_task_check.py", true), /Compare file paths only after resolving both sides/);
 });
+
+test("the check writer is told never to require a test file", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  assert.match(acceptancePrompt("tests: add tests/cli/test_preset_lookup.py", "tests/test_apex_task_check.py", true), /Never check that a test file exists/);
+});
+
+test("the check writer is told to read fields by the names their class defines", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  assert.match(acceptancePrompt("report the extension as ready", "tests/test_apex_task_check.py", true), /never probe a list of guessed field names/);
+});
