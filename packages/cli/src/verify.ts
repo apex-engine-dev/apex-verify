@@ -79,6 +79,16 @@ export function networkDenied(msg: string): boolean {
   return process.env.APEX_NETWORK_DENIED !== "0" && /Unexpected network attempts|SocketBlockedError|A test tried to use socket|Network access (?:is )?(?:disabled|blocked|not allowed)/i.test(msg);
 }
 
+/** The project's suite stopped loading after the change: tests passed before, none after, and the run after names a load
+ *  error (syntax, a missing module or import) the run before did not. */
+export function suiteCollapsed(before: { passed: number; output: string }, after: { passed: number; failed: number; output: string }): boolean {
+  if (process.env.APEX_COLLAPSE === "0" || before.passed < 5 || after.passed > 0 || after.failed === 0) return false;
+  const re = /SyntaxError|IndentationError|TabError|Cannot find module|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|ImportError|ReferenceError: \w+ is not defined|NameError: name '\w+' is not defined/;
+  const strip = (t: string) => t.replace(/\x1b\[[0-9;]*m/g, "");
+  const line = strip(after.output).split("\n").find((l) => re.test(l))?.trim();
+  return !!line && !strip(before.output).includes(line);
+}
+
 /** Whether the task names a package (its top-level name, with - and _ alike): then its absence is what is under test. */
 export function taskNamesModule(task: string, mod: string): boolean {
   if (process.env.APEX_TASK_MODULE === "0") return false;
@@ -825,7 +835,11 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
           if (blame === "test") warnings.push(`${n} test${n === 1 ? "" : "s"} the change itself adds fail${n === 1 ? "s" : ""} (${names}), and a second look judges the new test wrong, not the code: ${trim(why, 240)}`);
           else reasons.push({ kind: "regression", summary: `${n} test${n === 1 ? "" : "s"} the change itself adds fail${n === 1 ? "s" : ""}: ${names}`, evidence: ev, hint: "The change's own tests do not pass. Fix the code, or the new test if it is the one that is wrong." });
         }
-        const couldNotRun = after.passed + after.failed === 0 && before.passed + before.failed > 0;
+        // Or the suite collapsed: tests passed before, none pass after, and the run after stopped on a load error (a syntax
+        // error, a missing module) the run before did not have. The change stopped the project loading, which no failure
+        // count shows (measured: mongoose, 1,695 passed before, "0 passed, 1 failed" after on SyntaxError, read as the one
+        // failure that was already there; 7 broken changes judged UNKNOWN).
+        const couldNotRun = (after.passed + after.failed === 0 && before.passed + before.failed > 0) || (codeTouched && suiteCollapsed(before, after));
         // The original code's tests did not run (nothing passed, something failed: a missing build or dependency): then there is no baseline to call a failure new.
         const baselineBroken = before.passed === 0 && before.failed > 0;
         if (baselineBroken && !couldNotRun) warnings.push(`the project's tests could not run on the original code (0 passed, ${before.failed} failed), so a regression cannot be told from a failure that was already there; run the tests on a clean checkout to check`);

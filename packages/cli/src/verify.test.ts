@@ -985,3 +985,16 @@ test("the project's network guard refusing a check's connection is told apart fr
   assert.ok(!networkDenied("AssertionError: expected proxy 'socks5://127.0.0.1:1080' passed verbatim to --proxy"));
   assert.match(setupErrors("check: t::x\n  Failed: Unexpected network attempts:\n"), /Unexpected network attempts/);
 });
+
+test("a project suite that stops loading after the change is told apart from a failure that was already there", async () => {
+  const { suiteCollapsed } = await import("./verify.js");
+  const before = { passed: 1695, output: "1695 passing\n1 failing\n  1) connection: MongoServerSelectionError" };
+  assert.ok(suiteCollapsed(before, { passed: 0, failed: 1, output: "/p/lib/document.js:812\n  }\n  ^\nSyntaxError: Unexpected token '}'\n" }));
+  assert.ok(suiteCollapsed(before, { passed: 0, failed: 1, output: "Error: Cannot find module './helpers/document/toObjectRecursive'" }));
+  // The same load error on the original code: nothing the change did.
+  assert.ok(!suiteCollapsed({ passed: 10, output: "SyntaxError: Unexpected token '}'" }, { passed: 0, failed: 1, output: "SyntaxError: Unexpected token '}'" }));
+  // Tests still pass after: an ordinary failure, judged by name.
+  assert.ok(!suiteCollapsed(before, { passed: 3, failed: 1, output: "SyntaxError: Unexpected token '}'" }));
+  // No load error: not a collapse.
+  assert.ok(!suiteCollapsed(before, { passed: 0, failed: 1, output: "AssertionError: expected 1 to equal 2" }));
+});
