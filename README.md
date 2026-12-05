@@ -9,6 +9,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <a href="https://github.com/apex-engine-dev/apex-verify/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/apex-engine-dev/apex-verify?style=social"></a>
   <a href="https://glama.ai/mcp/servers/apex-engine-dev/apex-verify"><img alt="apex-verify MCP server on Glama" src="https://glama.ai/mcp/servers/apex-engine-dev/apex-verify/badges/score.svg"></a>
+  <a href="https://buymeacoffee.com/amitspitzer"><img alt="Buy Me a Coffee" src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black"></a>
 </p>
 
 <p align="center"><img src="docs/assets/catch.gif" alt="A real AI change to the cookie library: npm test passes 37 of 37; apex verify, with no API key, says NOT READY because double-quoted cookie values the task allows now throw" width="820"></p>
@@ -172,6 +173,10 @@ There is currently **one maintainer**; expect replies in days, not hours.
 [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Security](SECURITY.md) · [Status](docs/STATUS.md) · [Changelog](CHANGELOG.md) · [Releases and versions](docs/RELEASES.md)
 
 </details>
+
+## Support Apex
+
+Apex verify is free and open source, and it will stay that way. Running it on real bug fixes from real projects, to find where it is wrong and fix it, costs compute and model time. If Apex saves you a bad merge, you can [buy us a coffee](https://buymeacoffee.com/amitspitzer): every one goes into making it better.
 
 ## Licence
 
