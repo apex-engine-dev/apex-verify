@@ -977,3 +977,11 @@ test("a sandbox refusing a write is told apart from behaviour", async () => {
   assert.ok(sandboxDenied("Error: EACCES: permission denied, mkdir '/home/u/.cache/app'"));
   assert.ok(!sandboxDenied("AssertionError: expected 2 got 1"));
 });
+
+test("the project's network guard refusing a check's connection is told apart from behaviour", async () => {
+  const { networkDenied, setupErrors } = await import("./verify.js");
+  assert.ok(networkDenied("Failed: Unexpected network attempts:"));
+  assert.ok(networkDenied("pytest_socket.SocketBlockedError: A test tried to use socket.socket."));
+  assert.ok(!networkDenied("AssertionError: expected proxy 'socks5://127.0.0.1:1080' passed verbatim to --proxy"));
+  assert.match(setupErrors("check: t::x\n  Failed: Unexpected network attempts:\n"), /Unexpected network attempts/);
+});

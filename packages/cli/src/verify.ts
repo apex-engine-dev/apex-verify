@@ -18,7 +18,7 @@ export function taskRemovesTests(task: string): boolean {
 
 /** The lines of a check run that say it could not set up (a module or file not found, outside a Go module, nothing collected): safe to tell a checker that must not see the change. */
 export function setupErrors(out: string): string {
-  const re = /Cannot find module|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError|ENOENT|no such file|go\.mod file not found|cannot find package|is not defined|Cannot use import statement|require is not defined|^1\.\.0$|no tests ran|collected 0 items/i;
+  const re = /Cannot find module|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError|ENOENT|no such file|go\.mod file not found|cannot find package|is not defined|Cannot use import statement|require is not defined|^1\.\.0$|no tests ran|collected 0 items|Unexpected network attempts|SocketBlockedError|A test tried to use socket/i;
   return [...new Set(out.split("\n").filter((l) => re.test(l)).map((l) => l.trim().replace(/\/(?:private\/)?(?:var|tmp)\/[^\s'"]+\/(?:p|n|o)\//g, "")))].slice(0, 8).join("\n").slice(0, 1200);
 }
 
@@ -70,6 +70,13 @@ export function unfinishedRun(out: string): boolean {
  *  not behaviour (measured: OpenJarvis, every check stopped on PermissionError for ~/.openjarvis; a correct fix blocked). */
 export function sandboxDenied(msg: string): boolean {
   return process.env.APEX_SANDBOX_DENIED !== "0" && /PermissionError|EACCES|EPERM|Operation not permitted|Read-only file system/i.test(msg);
+}
+
+/** A failure that is the project's own test guard refusing a network connection the check opened (pytest-socket, a
+ *  conftest that fails on any socket), not behaviour (measured: last30days, five checks stopped on "Unexpected network
+ *  attempts" before reaching the yt-dlp command they test; a correct fix blocked). */
+export function networkDenied(msg: string): boolean {
+  return process.env.APEX_NETWORK_DENIED !== "0" && /Unexpected network attempts|SocketBlockedError|A test tried to use socket|Network access (?:is )?(?:disabled|blocked|not allowed)/i.test(msg);
 }
 
 /** Whether the task names a package (its top-level name, with - and _ alike): then its absence is what is under test. */
@@ -1086,7 +1093,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             // Every failure is the check's own setup going wrong in one of these ways, mixed (wrong arguments, a registry entry
             // the check added twice): none reached the behaviour, so they never block (measured: OpenJarvis, DSPy checks
             // failing on a missing config argument and on "LearningRegistry already has an entry", a correct fix blocked).
-            if (blame !== "test" && variant === 0 && nowMsgs.length > 0 && nowMsgs.length >= T.failed && nowMsgs.every((m) => callShapeError(m) || duplicateEntryError(m) || (sandboxDenied(m) && !/permission|read-only|EACCES|EPERM/i.test(o.task)))) {
+            if (blame !== "test" && variant === 0 && nowMsgs.length > 0 && nowMsgs.length >= T.failed && nowMsgs.every((m) => callShapeError(m) || duplicateEntryError(m) || (sandboxDenied(m) && !/permission|read-only|EACCES|EPERM/i.test(o.task)) || (networkDenied(m) && !/offline|socket|(?:block|guard|disabl)\w* (?:the )?network|network (?:access|guard)/i.test(o.task)))) {
               push({ kind: "checks_suspect", summary: "every failing check written from the task fails in its own setup (wrong arguments to the project's code, or registering a name twice), before reaching the behaviour", evidence: trim(T.failures, 1800), hint: "The checks could not be set up, so their failures say nothing about the change; review it by hand." });
               return code;
             }
