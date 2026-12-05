@@ -91,6 +91,7 @@ function tapFailure(lines: string[], start: number, indent: number): CheckFailur
   if (!open || open[1].length < indent) return { message: "failed" };
   const pad = open[1];
   const fields: Record<string, string> = {};
+  const block: Record<string, string> = {};
   let key = "";
   for (let i = start + 1; i < lines.length; i++) {
     const l = lines[i];
@@ -98,7 +99,7 @@ function tapFailure(lines: string[], start: number, indent: number): CheckFailur
     const kv = l.startsWith(pad) && !l.startsWith(pad + " ") ? /^([\w]+):\s?(.*)$/.exec(l.slice(pad.length)) : null;
     if (kv) {
       key = kv[1];
-      fields[key] = /^[|>][-+]?$/.test(kv[2]) ? "" : kv[2].replace(/^'(.*)'$/, "$1");
+      if (/^[|>][-+]?$/.test(kv[2])) { fields[key] = ""; block[key] = kv[2]; } else fields[key] = kv[2].replace(/^'(.*)'$/, "$1");
     } else if (key && l.startsWith(pad + " ")) {
       fields[key] = (fields[key] ? fields[key] + "\n" : "") + l.slice(pad.length + 2);
     }
@@ -114,7 +115,20 @@ function tapFailure(lines: string[], start: number, indent: number): CheckFailur
     for (const k of ["expected", "actual"] as const) if (fields[k] === undefined && nested[k] !== undefined) fields[k] = nested[k]!;
   }
   const message = clean(fields.error)?.split("\n").filter((l) => l.trim()).slice(0, 4).join("\n") || fromStack || (fields.code ? `${clean(fields.failureType) ?? "failed"} (${clean(fields.code)})` : "") || clean(fields.failureType) || "failed";
-  return { message, ...(fields.expected !== undefined ? { expected: clean(fields.expected) } : {}), ...(fields.actual !== undefined ? { actual: clean(fields.actual) } : {}) };
+  let expected = clean(fields.expected), actual = clean(fields.actual);
+  // Values that differ only in what trimming removes (a trailing newline, \r, spaces) would print the same: show both
+  // quoted, with that difference kept (measured: papaparse, a failing check printed "expected: a,b / actual: a,b").
+  if (expected !== undefined && expected === actual) {
+    const raw = (k: "expected" | "actual") => {
+      const f = fields[k]!, b = block[k] ?? "";
+      let v = f;
+      if (/^"(.*)"$/.test(f)) { try { v = JSON.parse(f) as string; } catch { v = f.slice(1, -1); } }
+      return b.startsWith("|") && !b.endsWith("-") && v ? v + "\n" : v;
+    };
+    const re = raw("expected"), ra = raw("actual");
+    if (re !== ra) { expected = JSON.stringify(re).slice(0, 600); actual = JSON.stringify(ra).slice(0, 600); }
+  }
+  return { message, ...(expected !== undefined ? { expected } : {}), ...(actual !== undefined ? { actual } : {}) };
 }
 
 /** A failure that says nothing ("failed", "1 subtest failed"): the real message is on a nested test. */

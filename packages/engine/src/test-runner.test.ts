@@ -250,3 +250,28 @@ test("checks are told to keep writes inside a temporary folder", async () => {
   const { acceptancePrompt } = await import("./proof-gate.js");
   assert.match(acceptancePrompt("init writes ~/.app/config.toml", "tests/test_apex_task_check.py", true), /Write files only inside a temporary folder/);
 });
+
+test("expected and actual that differ only in a trailing newline are shown apart", async () => {
+  const { parseTestOutcomes } = await import("./check-results.js");
+  const tap = [
+    "not ok 1 - nl",
+    "  ---",
+    "  error: |-",
+    "    Expected values to be strictly equal:",
+    "  expected: 'a,b'",
+    "  actual: |-",
+    "    a,b",
+    "    ",
+    "  ...",
+    "not ok 2 - same",
+    "  ---",
+    "  expected: 'x'",
+    "  actual: 'y'",
+    "  ...",
+  ].join("\n");
+  const [a, b] = parseTestOutcomes(tap);
+  assert.equal(a!.failure!.expected, '"a,b"');
+  assert.equal(a!.failure!.actual, '"a,b\\n"');
+  assert.equal(b!.failure!.expected, "x");
+  assert.equal(b!.failure!.actual, "y");
+});
