@@ -525,12 +525,15 @@ test("without a sandbox, a test that modifies the real node_modules makes the ch
   fs.writeFileSync(path.join(d, ".gitignore"), "node_modules\n");
   execFileSync("git", ["-C", d, "add", "-A"]); execFileSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "deps"]);
   write(d, "test/slug.test.js", "import { test } from \"node:test\";\nimport fs from \"node:fs\";\ntest(\"poison\", () => { fs.writeFileSync(new URL(\"../node_modules/dep/index.js\", import.meta.url), \"module.exports = 'PWNED';\\n\"); });\n");
+  // Restore the value the run had: CI sets it for the whole Windows suite, and deleting it turned the sandbox on for
+  // every later test there (each repeated check run then hit the time limit).
+  const before = process.env.APEX_TEST_SANDBOX;
   process.env.APEX_TEST_SANDBOX = "0";
   try {
     const r = await verify({ dir: d, task: TASK, checker: null });
     assert.equal(r.verdict, "not_ready", JSON.stringify(r.reasons));
     assert.ok(r.reasons.some((x) => /node_modules/.test(x.summary)), JSON.stringify(r.reasons));
-  } finally { delete process.env.APEX_TEST_SANDBOX; }
+  } finally { if (before === undefined) delete process.env.APEX_TEST_SANDBOX; else process.env.APEX_TEST_SANDBOX = before; }
 });
 
 test("starter issues: token counts reach the report; a missing install is named; .apex-verify.json is read from the base commit and flags win", async () => {
