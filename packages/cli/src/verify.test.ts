@@ -960,3 +960,17 @@ test("using a project-defined object as a tuple is the check's setup, a built-in
   assert.ok(!callShapeError("TypeError: 'NoneType' object is not iterable"));
   assert.ok(!callShapeError("TypeError: 'int' object is not subscriptable"));
 });
+
+test("a pytest run cut short after its progress dots is unfinished; a finished one is not", async () => {
+  const { unfinishedRun } = await import("./verify.js");
+  assert.ok(unfinishedRun("\x1b[32m.\x1b[0m\x1b[32m.\x1b[0m\x1b[31mF\x1b[0m\x1b[32m.\x1b[0m/x/plugin.py:306: PytestDeprecationWarning: unset\n"));
+  assert.ok(!unfinishedRun("..F.\n=== 1 failed, 3 passed in 0.52s ==="));
+  assert.ok(!unfinishedRun("ImportError: no module named x"));
+});
+
+test("a sandbox refusing a write is told apart from behaviour", async () => {
+  const { sandboxDenied } = await import("./verify.js");
+  assert.ok(sandboxDenied("PermissionError: [Errno 1] Operation not permitted: '/Users/x/.openjarvis'"));
+  assert.ok(sandboxDenied("Error: EACCES: permission denied, mkdir '/home/u/.cache/app'"));
+  assert.ok(!sandboxDenied("AssertionError: expected 2 got 1"));
+});

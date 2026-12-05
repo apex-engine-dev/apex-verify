@@ -238,3 +238,15 @@ test("the check writer is told to read fields by the names their class defines",
   const { acceptancePrompt } = await import("./proof-gate.js");
   assert.match(acceptancePrompt("report the extension as ready", "tests/test_apex_task_check.py", true), /never probe a list of guessed field names/);
 });
+
+test("checks assert the result a task asks for, not the fix it suggests", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  const p = acceptancePrompt("js(target_id=...) leaks a session per call. Suggested fix: cache the session per target.", "tests/test_apex_task_check.py", true);
+  assert.match(p, /Check the result the task asks for, never one way of reaching it/);
+  assert.match(p, /caching a session or releasing it after each use/);
+});
+
+test("checks are told to keep writes inside a temporary folder", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  assert.match(acceptancePrompt("init writes ~/.app/config.toml", "tests/test_apex_task_check.py", true), /Write files only inside a temporary folder/);
+});

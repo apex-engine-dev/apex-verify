@@ -57,6 +57,21 @@ export function callShapeError(msg: string): boolean {
     || (process.env.APEX_RETURN_SHAPE !== "0" && /'(?!NoneType'|int'|float'|bool'|str'|bytes'|list'|dict'|tuple'|set'|function'|method'|type'|module')[A-Z]\w*' object is not (?:iterable|subscriptable)/.test(msg));
 }
 
+/** A pytest run that printed progress (at least one passing dot) but never its closing summary line: it was cut short
+ *  (killed, hung, or crashed the interpreter), so its count says nothing (measured: OpenJarvis MCP, "....F..." then
+ *  nothing, read as one failing check with no name; a correct fix blocked). */
+export function unfinishedRun(out: string): boolean {
+  if (process.env.APEX_UNFINISHED === "0") return false;
+  const t = out.replace(/\x1b\[[0-9;]*m/g, "");
+  return /^[.FEsxX]*\.[.FEsxX]*(?:\s|\/|$)/m.test(t) && !/\b\d+ (?:passed|failed|errors?|skipped)\b[^\n]* in [\d.]+s/.test(t) && !/^(?:PASSED|FAILED|ERROR) /m.test(t);
+}
+
+/** A failure that is the sandbox refusing a write outside the project (the home folder is read-only while checks run),
+ *  not behaviour (measured: OpenJarvis, every check stopped on PermissionError for ~/.openjarvis; a correct fix blocked). */
+export function sandboxDenied(msg: string): boolean {
+  return process.env.APEX_SANDBOX_DENIED !== "0" && /PermissionError|EACCES|EPERM|Operation not permitted|Read-only file system/i.test(msg);
+}
+
 /** Whether the task names a package (its top-level name, with - and _ alike): then its absence is what is under test. */
 export function taskNamesModule(task: string, mod: string): boolean {
   if (process.env.APEX_TASK_MODULE === "0") return false;
@@ -975,6 +990,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
           const skippedAll = run.passed === 0 ? allSkipped(`${run.failures}\n${run.output ?? ""}`) : null;
           if (skippedAll && process.env.APEX_ALL_SKIPPED !== "0") { warnings.push(`every check written from the task skipped itself on the new code (${skippedAll}), so none ran; review the change by hand`); T.written = false; return code; }
           if (gone) { warnings.push(`the checks could not run on the new code: ${gone}`); T.written = false; return code; }
+          if (run.passed === 0 && unfinishedRun(`${run.output ?? ""}\n${run.failures}`)) { warnings.push("the checks written from the task started on the new code but never finished (no summary line), so their result is unknown; review the change by hand"); T.written = false; return code; }
           // A check that fails once and passes on a rerun is flaky: not evidence that the change is wrong, and not that it is
           // right either (a change that is wrong only some of the time looks exactly like this). Never READY on it: UNKNOWN.
           let flaky = 0;
@@ -1070,7 +1086,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             // Every failure is the check's own setup going wrong in one of these ways, mixed (wrong arguments, a registry entry
             // the check added twice): none reached the behaviour, so they never block (measured: OpenJarvis, DSPy checks
             // failing on a missing config argument and on "LearningRegistry already has an entry", a correct fix blocked).
-            if (blame !== "test" && variant === 0 && nowMsgs.length > 0 && nowMsgs.length >= T.failed && nowMsgs.every((m) => callShapeError(m) || duplicateEntryError(m))) {
+            if (blame !== "test" && variant === 0 && nowMsgs.length > 0 && nowMsgs.length >= T.failed && nowMsgs.every((m) => callShapeError(m) || duplicateEntryError(m) || (sandboxDenied(m) && !/permission|read-only|EACCES|EPERM/i.test(o.task)))) {
               push({ kind: "checks_suspect", summary: "every failing check written from the task fails in its own setup (wrong arguments to the project's code, or registering a name twice), before reaching the behaviour", evidence: trim(T.failures, 1800), hint: "The checks could not be set up, so their failures say nothing about the change; review it by hand." });
               return code;
             }
