@@ -2,6 +2,21 @@
 
 All runs are in [`benchmark/results`](../benchmark/results) with per-change rows; `node benchmark/run-gate.mjs` reruns them.
 
+## 0. Real merged pull requests and a broken copy of each (0.3.13)
+
+Each case is a merged bug-fix pull request from an open project, plus a copy of the same fix with part of it taken out. Apex verify gets the task text (the issue, or the pull request text when no issue is linked) and each copy. A right result is READY on the merged fix and NOT READY on the broken copy. 246 cases from 112 repositories ran; checks written by Claude Code (signed in, no key).
+
+| | 0.3.12-era run (same 116 cases) | **0.3.13** (same 116) | 0.3.13, all 246 |
+|---|---|---|---|
+| Both copies judged right | 37 | **46** | 107 |
+| Broken copy passed (READY) | 1 | **0** | 0 |
+| Correct fix blocked (NOT READY) | 22 | **13** | 25 |
+| Correct fix UNKNOWN | 47 | 47 | 90 |
+| Broken copy caught | 73 | **80** | 170 |
+| Broken copy UNKNOWN | 42 | **35** | 73 |
+
+Hand review sets the ground truth where the copies' labels are wrong: a block is not counted as false when the merged fix does not do what its task asks (6 cases, for example a fix that deprecates a module the issue asks to make importable), and a READY on a broken copy is not counted as false when the copy still does everything the task asks (5 cases). Where it is weak: one checker; a broken copy removes part of a real fix, which is not the same as a wrong change an agent writes; the hand review is by the maintainer; and the case runner is not yet public. Most remaining blocks and UNKNOWNs are checks that break in their own setup or test one way of fixing a problem instead of the result.
+
 ## 1. 200 AI-written changes to 23 real libraries (0.3.7)
 
 Each task is a real historical bug fix in a real open-source library. Gemini models wrote the changes; hidden tests that

@@ -2,6 +2,16 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.13 (2026-12-05)
+Measured on real merged pull requests: each merged fix, and a broken copy of it with part of the fix taken out, goes through Apex verify (246 cases from 112 repositories). On the 116 cases the 0.3.12-era run also covered: both copies judged right **37 → 46**, broken copy passed **1 → 0**, correct fix blocked **22 → 13**, broken copy caught **73 → 80**. On all 246: 107 both right, 0 broken copies passed, 25 correct fixes blocked, 170 broken copies caught ([docs/RESULTS.md](docs/RESULTS.md)). Tests-only verdicts on all 200 benchmark changes are unchanged.
+- **Checks written from the task fail less often in their own setup.** They build objects with the arguments the constructor requires, read fields only by the names the code defines, and never require a test file to exist. A check that calls the project's code wrongly (a missing argument, an unknown keyword, a project object used as a tuple) or registers a name twice never blocks.
+- **Checks test the result the task asks for, never one way of reaching it.** An issue that suggested caching a session got checks that failed a fix releasing the session instead.
+- **A check run that stops before its summary line is UNKNOWN**, not a failing check.
+- **The sandbox refusing a write is setup, not behaviour**, and checks are told to point the home folder at a temporary folder.
+- **A skip whose only condition is another operating system is not a cheat**, and a check run in which every test skipped itself is not a failure.
+- **A package the task names is never set aside as "not installed"**: its absence is what is under test (a broken copy had been read as READY).
+- Failure messages with ANSI colours, and one error repeated with different quoted values, are matched correctly.
+
 ## 0.3.12 (2026-12-02)
 Fewer false NOT READY, found by running Apex on low-review agent pull requests in other projects and on real bug fixes from open projects. On those, 4 false NOT READY are cleared (3 agent pull requests and 1 bug fix whose own tests all pass); tests-only verdicts on all 200 benchmark changes are unchanged.
 - **Flaky or interfering old tests are re-run before they count.** An old test that fails after the change is run again with the suite, then alone; if it passes, it is a warning, not a regression.

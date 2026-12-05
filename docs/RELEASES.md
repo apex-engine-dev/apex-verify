@@ -37,6 +37,7 @@ Found a version that made things worse? [Open an issue](https://github.com/apex-
 
 | Version | Date | Headline | Verdicts |
 |---|---|---|---|
+| [0.3.13](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.13) | 2026-12-05 | Measured on 246 real merged pull requests from 112 repositories: fewer correct fixes blocked (22 → 13 on the cases shared with 0.3.12), no broken copy passed; checks test the result, not a suggested fix, and setup failures never block |
 | [0.3.12](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.12) | 2026-12-02 | Flaky old tests re-run; a cut-short run before the change is not a baseline; removals the task asks for warn | yes: 4 false NOT READY on real PRs cleared; benchmark tests-only verdicts unchanged |
 | [0.3.11](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.11) | 2026-12-01 | A skip inside a new test is a note, not a cheat; build leftovers (.egg-info, tool caches) are not part of the change | yes: false NOT READY on a real open agent PR cleared; benchmark tests-only verdicts unchanged |
 | [0.3.10](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.10) | 2026-12-01 | Fewer false NOT READY on real pull requests (setup errors, tests-only changes, removed code with its tests, Python fit(), cut-off Go checks) | yes: false NOT READY on 9 real merged agent PRs 8 to 2, real catch kept; benchmark tests-only verdicts unchanged |
