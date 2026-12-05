@@ -35,3 +35,7 @@ Contributions come under the project's licence, Apache-2.0 (see [LICENSE](LICENS
 ## Pull requests
 
 One topic each. Run `npm test`. Fill in the template, including what you verified live and what only tests cover.
+
+## Decisions and maintainers
+
+Maintainers decide in pull request review: one approval and passing CI for ordinary changes. Changes to what the engine sends to a model, to the proof rules (what counts as `ready`) or to the licence need the measured evidence in the thread and stay open a week. Steady contribution over several months (code, review, tasks, triage) is the way to become a maintainer; there is one today, and a second is welcome.

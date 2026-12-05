@@ -156,7 +156,7 @@ If it catches something for you, a ⭐ helps others find it. If it gets somethin
 | **Try the OpenAI or Anthropic API checker once** and record what happened | [issue #30](https://github.com/apex-engine-dev/apex-verify/issues/30) |
 | **Run the Codex or Cursor hook** inside the real app | a pull request or issue |
 | **Add a language or test runner** | issues labelled `good first issue` |
-| **Be a second maintainer** | [GOVERNANCE.md](GOVERNANCE.md) |
+| **Be a second maintainer** | [CONTRIBUTING.md](CONTRIBUTING.md#decisions-and-maintainers) |
 
 There is currently **one maintainer**; expect replies in days, not hours.
 

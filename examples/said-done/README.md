@@ -2,8 +2,9 @@
 
 An AI was asked (see `task.txt`) to fix a slug function so it returns *lowercase letters and digits separated by single dashes*. Its change (`agent-change.diff`) fixes the case in the project's own test, so the project's tests pass. It is still wrong: `"Hello -- World"` becomes `hello---world`.
 
+No key is needed if Claude Code or Gemini CLI is signed in on this machine; otherwise `export GEMINI_API_KEY=...` first.
+
 ```sh
-export GEMINI_API_KEY=...
 cd examples/said-done
 npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.12/apex-verify-0.3.12.tgz verify "$(cat task.txt)" --dir project --diff agent-change.diff
 ```
