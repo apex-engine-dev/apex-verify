@@ -1005,3 +1005,17 @@ test("pytest clashing at a monorepo's root is told apart from failing tests", as
   assert.ok(rootClash("_pytest.pathlib.ImportPathMismatchError: ('tests.conftest', '/p/a/tests/conftest.py', ...)"));
   assert.ok(!rootClash("FAILED tests/test_x.py::test_y - AssertionError"));
 });
+
+test("in a Python monorepo the checks go to the root, and a clash runs the changed packages' test folders", async () => {
+  const { checkFilePath } = await import("apex-verify-engine");
+  const mono = ["pyproject.toml", "lib/core/pyproject.toml", "lib/core/tests/test_a.py", "lib/tools/pyproject.toml", "lib/tools/tests/test_b.py"];
+  assert.equal(checkFilePath(mono, true), "test_apex_task_check.py");
+  assert.equal(checkFilePath(["pyproject.toml", "tests/test_a.py"], true), "tests/test_apex_task_check.py");
+  const { packageTestDirs } = await import("./verify.js");
+  const fsp = await import("node:fs/promises"), os = await import("node:os"), path = await import("node:path");
+  const d = await fsp.mkdtemp(path.join(os.tmpdir(), "apex-ptd-"));
+  for (const p of ["lib/tools/src/tools", "lib/tools/tests", "lib/core/tests"]) await fsp.mkdir(path.join(d, p), { recursive: true });
+  await fsp.writeFile(path.join(d, "lib/tools/pyproject.toml"), "");
+  await fsp.writeFile(path.join(d, "lib/core/pyproject.toml"), "");
+  assert.deepEqual(packageTestDirs(d, ["lib/tools/src/tools/db2.py"]), ["lib/tools/tests"]);
+});

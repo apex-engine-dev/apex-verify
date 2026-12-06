@@ -64,6 +64,14 @@ export function checkFilePath(files: string[], py: boolean, ts = false, rust = f
   const byDir = new Map<string, number>();
   for (const f of own) { const d = f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : ""; byDir.set(d, (byDir.get(d) ?? 0) + 1); }
   const most = [...byDir.entries()].sort((a, b) => b[1] - a[1] || a[0].split("/").length - b[0].split("/").length)[0];
+  // A Python monorepo (two or more packages, each with its own pyproject.toml and tests/): any one package's test folder
+  // runs under that package's conftest and path setup, which may not import another package's code (measured: crewAI,
+  // a check for lib/crewai-tools placed in lib/crewai/tests failed on import). The root runs under the root conftest
+  // only, and every package is importable there; chosen without looking at the change, so the checks stay blind to it.
+  if (py && process.env.APEX_MONOREPO_ROOT !== "0") {
+    const pkgs = new Set(files.filter((f) => /\/pyproject\.toml$/.test(f)).map((f) => f.slice(0, -"pyproject.toml".length)));
+    if ([...pkgs].filter((p) => dirs.some((d) => d.startsWith(p) && /^tests?\/$/.test(d.slice(p.length)))).length >= 2) return "test_apex_task_check.py";
+  }
   let testDir = most && most[1] >= 3 && process.env.APEX_CHECK_DIR !== "0" ? most[0] : dirs[0] ?? most?.[0];
   testDir ??= py ? "tests/" : "test/";
   const spec = !py && own.filter((f) => /\.spec\./.test(f)).length > own.filter((f) => /\.test\./.test(f)).length;

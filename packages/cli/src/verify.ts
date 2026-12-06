@@ -89,6 +89,20 @@ export function suiteCollapsed(before: { passed: number; output: string }, after
   return !!line && !strip(before.output).includes(line);
 }
 
+/** The tests/ folder of each package (the nearest folder with a pyproject.toml, setup.py or package.json) that holds a
+ *  changed file, relative to `root`. */
+export function packageTestDirs(root: string, changed: string[]): string[] {
+  const out = new Set<string>();
+  for (const f of changed) {
+    for (let d = path.posix.dirname(f.replace(/\\/g, "/")); d && d !== "."; d = path.posix.dirname(d)) {
+      if (!["pyproject.toml", "setup.py", "package.json"].some((m) => existsSync(path.join(root, d, m)))) continue;
+      for (const t of ["tests", "test"]) if (existsSync(path.join(root, d, t))) { out.add(`${d}/${t}`); break; }
+      break;
+    }
+  }
+  return [...out].slice(0, 4);
+}
+
 /** pytest stopped before collecting, on test setups that clash when run from the project root (two packages' conftest.py
  *  or same-named test modules): the project runs its packages' tests apart. */
 export function rootClash(out: string): boolean {
@@ -732,7 +746,10 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
         const timedOut = (r: unknown) => (r as { seconds?: number }).seconds !== undefined && (r as { seconds: number }).seconds >= limit * 0.95;
         for (const n of process.env.APEX_SCOPE_SHRINK === "0" ? [25] : [25, 8, 3]) {
         if (n < 25 && !timedOut(after) && !(after.passed === 0 && rootClash(after.output))) break;
-        const files = await relatedTestFiles(tdir.next, c.changes, n, /python|pytest/.test(runner.command.join(" ")));
+        let files = await relatedTestFiles(tdir.next, c.changes, n, /python|pytest/.test(runner.command.join(" ")));
+        // No test file names the changed code, but the root clashes: the test folders of the packages the change is in
+        // (measured: crewAI, a change in lib/crewai-tools whose old tests never import the changed module).
+        if (!files.length && clash) files = packageTestDirs(tdir.next, c.changes.map((x) => x.path));
         if (n < 25 && files.length >= (scoped ? scoped.length - runner.command.length : Infinity)) break;
         if (files.length) {
           if (n < 25) warnings.pop();
