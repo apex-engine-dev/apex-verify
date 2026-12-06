@@ -2,6 +2,17 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
+## 0.3.14 (2026-12-06)
+Found by mastering two more repositories one at a time: mongoose (JavaScript) and crewAI (a Python monorepo). Each case runs a real merged fix and a broken copy of it (part of the fix taken out) through Apex verify. **mongoose:** 12 of 16 cases fully right, no broken copy passed; before these fixes 7 broken copies were UNKNOWN. **crewAI:** CREWAI_LINE Tests-only verdicts on all 200 benchmark changes are unchanged.
+- **A project's `.venv` is found even when nobody activated it**, and a Python project without pytest is told that pytest is missing instead of "no language Apex verify can write checks for".
+- **A change that stops the project's tests from loading is a regression.** Tests passed before, none pass after, and the run stops on a new load error (a syntax error, a missing module): NOT READY, not "the one failure already there".
+- **Projects that write under the home folder as they load now run**, again with a temporary home folder, still inside the sandbox, removed afterwards.
+- **Python monorepos work.** When pytest cannot start from the root, only the related test files (or the changed packages' test folders) run; checks go to the root, chosen from the layout, never from the change; each package's copied code comes first on the import path.
+- **The code before the change is really the code before the change.** An editable install points at the real project folder, which holds the changed code, so the "before" run could import the change and hide a regression. Editable installs now resolve to the copy under test.
+- **A project's own network guard is setup, not behaviour**, and checks are told to fake every network call, fallbacks included.
+- **The bundle runs when copied on its own**: with no package.json beside it, it reports version "unknown" instead of crashing at start.
+- **Clearer failures:** expected and actual values that differ only in whitespace are shown quoted.
+
 ## 0.3.13 (2026-12-05)
 Measured on real merged pull requests: each merged fix, and a broken copy of it with part of the fix taken out, goes through Apex verify (246 cases from 112 repositories). On the 116 cases the 0.3.12-era run also covered: both copies judged right **37 → 46**, broken copy passed **1 → 0**, correct fix blocked **22 → 13**, broken copy caught **73 → 80**. On all 246: 107 both right, 0 broken copies passed, 25 correct fixes blocked, 170 broken copies caught ([docs/RESULTS.md](docs/RESULTS.md)). Tests-only verdicts on all 200 benchmark changes are unchanged.
 - **Checks written from the task fail less often in their own setup.** They build objects with the arguments the constructor requires, read fields only by the names the code defines, and never require a test file to exist. A check that calls the project's code wrongly (a missing argument, an unknown keyword, a project object used as a tuple) or registers a name twice never blocks.
