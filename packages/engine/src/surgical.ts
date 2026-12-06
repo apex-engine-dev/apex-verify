@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import { copyOf, inTestSandbox, readTestOutput, runCommand, testSandboxAvailable, testSandboxProfile } from "./test-runner.js";
 import { requestOnly } from "./mechanical.js";
@@ -440,6 +440,8 @@ export function runEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
 
 /** Per project: a temporary home folder its sandboxed runs use, because its code writes under the home folder as it loads. */
 const tempHomeFor = new Map<string, string>();
+/** Every temporary home folder made, removed when the process exits. */
+const tempHomes: string[] = [];
 /** A write refused under the home folder (not under the temporary folder or the copy), as Python and Node report it. */
 export function homeWriteDenied(output: string, home: string | undefined): boolean {
   if (!home) return false;
@@ -493,6 +495,8 @@ export async function runTests(cwd: string, cmd: string[], signal?: AbortSignal,
   // it for this project (measured: crewAI, importing crewai creates its storage folder; every run UNKNOWN).
   if (sandboxed && !tempHomeFor.has(project) && process.env.APEX_TEMP_HOME !== "0" && homeWriteDenied(r.stdout + r.stderr, env.HOME) && readTestOutput(r.stdout + r.stderr, r.failed).passed === 0) {
     const home = mkdtempSync(path.join(os.tmpdir(), "apex-home-"));
+    tempHomes.push(home);
+    if (tempHomes.length === 1) process.once("exit", () => { for (const h of tempHomes) try { rmSync(h, { recursive: true, force: true }); } catch { /* already gone */ } });
     const again = await runCommand(file, args, { cwd, timeoutMs: timeoutSec * 1000, maxBuffer: 8 << 20, signal, env: tempHomeEnv(env, home) });
     if (!homeWriteDenied(again.stdout + again.stderr, env.HOME)) { tempHomeFor.set(project, home); r = again; }
   }
