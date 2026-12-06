@@ -315,7 +315,9 @@ export async function detectTestRunner(root: string, override?: string): Promise
   }
   // pytest: test_*.py or *_test.py, run with the project's own environment when it has one.
   const rootTestPy = (await exists(path.join(root, "tests.py"))) ? "tests.py" : (await exists(path.join(root, "test.py"))) ? "test.py" : "";
-  if (rootTestPy || (await findFile(root, (name) => /^(test_.*|.*_test)\.py$/.test(name)))) {
+  // A project that configures pytest is a pytest project even when its files use another naming (measured: PyGithub
+  // sets python_files = "tests/*.py", and its 1000+ tests went unrun as "no test runner found").
+  if (rootTestPy || (await pytestConfigured(root)) || (await findFile(root, (name) => /^(test_.*|.*_test)\.py$/.test(name)))) {
     let py = (await venvPython(root)) ?? (process.platform === "win32" ? "python" : "python3");
     // Only when pytest is installed for that Python: otherwise every version would "fail" for no reason.
     if (!(await canRun(py, ["-m", "pytest", "--version"]))) return null;
@@ -607,4 +609,11 @@ export function inTestSandbox(profile: string, file: string, args: string[]): { 
   if (profile.startsWith(BWRAP_PREFIX)) return inLinuxSandbox(profile, file, args);
   if (profile.startsWith(WIN_PREFIX)) return inWindowsSandbox(profile, file, args);
   return { file: SANDBOX_EXEC, args: ["-p", profile, file, ...args] };
+}
+
+/** pytest settings in pyproject.toml, pytest.ini, setup.cfg or tox.ini. */
+export async function pytestConfigured(root: string): Promise<boolean> {
+  const read = (f: string) => fs.readFile(path.join(root, f), "utf8").catch(() => "");
+  if (await exists(path.join(root, "pytest.ini"))) return true;
+  return /^\[tool\.pytest\.ini_options\]/m.test(await read("pyproject.toml")) || /^\[tool:pytest\]/m.test(await read("setup.cfg")) || /^\[pytest\]/m.test(await read("tox.ini"));
 }

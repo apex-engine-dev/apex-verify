@@ -10,6 +10,7 @@ Found by mastering two more repositories one at a time: mongoose (JavaScript) an
 - **Python monorepos work.** When pytest cannot start from the root, only the related test files (or the changed packages' test folders) run; checks go to the root, chosen from the layout, never from the change; each package's copied code comes first on the import path.
 - **The code before the change is really the code before the change.** An editable install points at the real project folder, which holds the changed code, so the "before" run could import the change and hide a regression. Editable installs now resolve to the copy under test.
 - **A project's own network guard is setup, not behaviour**, and checks are told to fake every network call, fallbacks included.
+- **A project that configures pytest is a pytest project** even when its test files are not named `test_*.py` (PyGithub names them `tests/Commit.py`; its own tests had gone unrun).
 - **The bundle runs when copied on its own**: with no package.json beside it, it reports version "unknown" instead of crashing at start.
 - **Clearer failures:** expected and actual values that differ only in whitespace are shown quoted.
 

@@ -275,3 +275,12 @@ test("expected and actual that differ only in a trailing newline are shown apart
   assert.equal(b!.failure!.expected, "x");
   assert.equal(b!.failure!.actual, "y");
 });
+
+test("a project that configures pytest is detected even when its test files are not named test_*.py", { skip: !hasPytest }, async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "apex-pyconf-"));
+  await fs.mkdir(path.join(root, "tests"));
+  await fs.writeFile(path.join(root, "tests", "Commit.py"), "def test_a():\n    assert True\n");
+  assert.equal(await detectTestRunner(root), null);
+  await fs.writeFile(path.join(root, "pyproject.toml"), '[project]\nname = "x"\n\n[tool.pytest.ini_options]\npython_files = "tests/*.py"\n');
+  assert.equal((await detectTestRunner(root))?.kind, "pytest");
+});
