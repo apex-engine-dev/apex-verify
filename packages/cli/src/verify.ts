@@ -89,6 +89,12 @@ export function suiteCollapsed(before: { passed: number; output: string }, after
   return !!line && !strip(before.output).includes(line);
 }
 
+/** pytest stopped before collecting, on test setups that clash when run from the project root (two packages' conftest.py
+ *  or same-named test modules): the project runs its packages' tests apart. */
+export function rootClash(out: string): boolean {
+  return process.env.APEX_ROOT_CLASH !== "0" && /Plugin already registered under a different name|ImportPathMismatchError|import file mismatch/.test(out);
+}
+
 /** Whether the task names a package (its top-level name, with - and _ alike): then its absence is what is under test. */
 export function taskNamesModule(task: string, mod: string): boolean {
   if (process.env.APEX_TASK_MODULE === "0") return false;
@@ -716,18 +722,22 @@ export async function verify(o: VerifyOptions): Promise<VerifyReport> {
       // run read "0 passed, 1 failed" on old and new code alike). Then only the test files about the changed modules run.
       const limit = Math.max(timeout, runner.timeoutSec ?? 0);
       const narrowable = /^(?:node|npx|pytest|jest|vitest|mocha)$|python/.test(path.basename(runner.command[0] ?? "")) && !(runner.command[0] !== "node" && !/python/.test(runner.command[0] ?? "") && runner.command.some((a) => /^(?:run|test)$/.test(a)));
-      if (!multi && narrowable && (after as { seconds?: number }).seconds !== undefined && (after as { seconds: number }).seconds >= limit * 0.95 && process.env.APEX_SCOPE !== "0") {
+      // Or pytest could not start from the project root: a monorepo whose packages each have a tests/conftest.py clashes
+      // there (measured: crewAI, "Plugin already registered under a different name" on old and new code alike, so the
+      // baseline read "0 passed, 1 failed"); its packages run their own tests, so only the related files run.
+      const clash = after.passed === 0 && rootClash(after.output);
+      if (!multi && narrowable && (clash || ((after as { seconds?: number }).seconds !== undefined && (after as { seconds: number }).seconds >= limit * 0.95)) && process.env.APEX_SCOPE !== "0") {
         // The narrowed run can time out too (measured: OpenJarvis, 25 related files took over 6 minutes, so old and new code
         // both read "0 passed, 1 failed" and the baseline looked broken): then fewer, closer files, down to 3.
         const timedOut = (r: unknown) => (r as { seconds?: number }).seconds !== undefined && (r as { seconds: number }).seconds >= limit * 0.95;
         for (const n of process.env.APEX_SCOPE_SHRINK === "0" ? [25] : [25, 8, 3]) {
-        if (n < 25 && !timedOut(after)) break;
+        if (n < 25 && !timedOut(after) && !(after.passed === 0 && rootClash(after.output))) break;
         const files = await relatedTestFiles(tdir.next, c.changes, n, /python|pytest/.test(runner.command.join(" ")));
         if (n < 25 && files.length >= (scoped ? scoped.length - runner.command.length : Infinity)) break;
         if (files.length) {
           if (n < 25) warnings.pop();
           scoped = [...runner.command, ...files];
-          warnings.push(`the project's full test suite did not finish within ${limit}s, so only the ${files.length} test file${files.length === 1 ? "" : "s"} that mention${files.length === 1 ? "s" : ""} the changed code ran: ${files.slice(0, 4).join(", ")}${files.length > 4 ? ", ..." : ""}`);
+          warnings.push(`${clash ? "the project's test runner could not start from the project root (its packages' test setups clash there)" : `the project's full test suite did not finish within ${limit}s`}, so only the ${files.length} test file${files.length === 1 ? "" : "s"} that mention${files.length === 1 ? "s" : ""} the changed code ran: ${files.slice(0, 4).join(", ")}${files.length > 4 ? ", ..." : ""}`);
           report.tests.command = scoped.join(" ");
           after = await runSide(c.next, tdir.next);
         }
@@ -977,7 +987,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
       // Measured on real agent pull requests: the largest group of UNKNOWN results (16 of 44) changed no code at all.
       let filesOnly = false;
       if (!codeChanged && c.changes.length && process.env.APEX_FILE_CHECKS !== "0") { cr = { kind: "node", command: ["node", "--test"], timeoutSec: 60 }; filesOnly = true; }
-      if (!cr) warnings.push(!codeChanged ? "the change edits no code (only docs, config, CI or data), so there is nothing for checks written from the task to run against; review it by hand" : (await depsMissing(c.next)) ?? "the project has no language Apex verify can write checks for (JavaScript/TypeScript, Python, Go, Rust, C/C++, and C# when the .NET SDK is installed)");
+      if (!cr) warnings.push(!codeChanged ? "the change edits no code (only docs, config, CI or data), so there is nothing for checks written from the task to run against; review it by hand" : (await depsMissing(c.next)) ?? (c.changes.some((x) => x.path.endsWith(".py")) ? "pytest is not installed for this project's Python (none in .venv or venv, nor on PATH), so no checks can run: install it into the project's environment (pip install pytest), or pass --test \"<command>\"" : "the project has no language Apex verify can write checks for (JavaScript/TypeScript, Python, Go, Rust, C/C++, and C# when the .NET SDK is installed)"));
       else {
         say(`checks: ${ck.model} writes them from the task (never from the agent's own tests)`);
         let draft: Awaited<ReturnType<typeof draftAcceptance>> = null;

@@ -251,6 +251,23 @@ export function jestToTap(output: string): string {
 
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
+/** Scratch copies made by copyProject, each with the project it is a copy of. */
+export const copyOf = new Map<string, string>();
+/** The real project folder a copy (or a folder inside one) stands for, or the folder itself. */
+export function originOf(dir: string): string {
+  const d = path.resolve(dir);
+  for (const [copy, real] of copyOf) if (d === copy || d.startsWith(copy + path.sep)) return real + d.slice(copy.length);
+  return d;
+}
+/** The project's own virtual environment's Python: in the folder, or, for a scratch copy (which leaves .venv out), in
+ *  the real project, so a venv nobody activated is still found (measured: a plain project with pytest only in its
+ *  .venv read "no test runner found" and "no language Apex verify can write checks for"). */
+async function venvPython(root: string): Promise<string | null> {
+  const rel = [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"];
+  for (const base of [...new Set([path.resolve(root), originOf(root)])]) for (const r of rel) if (await exists(path.join(base, r))) return path.join(base, r);
+  return null;
+}
+
 /** The first executable called `name` on PATH, as a full path (not resolved through symlinks: a venv's python must stay the venv's). */
 export async function whichOnPath(name: string, envPath = process.env.PATH ?? ""): Promise<string | null> {
   for (const dir of envPath.split(path.delimiter)) {
@@ -299,9 +316,7 @@ export async function detectTestRunner(root: string, override?: string): Promise
   // pytest: test_*.py or *_test.py, run with the project's own environment when it has one.
   const rootTestPy = (await exists(path.join(root, "tests.py"))) ? "tests.py" : (await exists(path.join(root, "test.py"))) ? "test.py" : "";
   if (rootTestPy || (await findFile(root, (name) => /^(test_.*|.*_test)\.py$/.test(name)))) {
-    const venv = [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"].map((p) => path.join(root, p));
-    let py = process.platform === "win32" ? "python" : "python3";
-    for (const v of venv) if (await exists(v)) { py = v; break; }
+    let py = (await venvPython(root)) ?? (process.platform === "win32" ? "python" : "python3");
     // Only when pytest is installed for that Python: otherwise every version would "fail" for no reason.
     if (!(await canRun(py, ["-m", "pytest", "--version"]))) return null;
     // The interpreter that was just checked, by its full path: the sandbox the tools run in has its own PATH, where
@@ -390,8 +405,7 @@ export async function checksOnlyRunner(root: string, changed: string[] = []): Pr
   const pyOnly = code.length > 0 && code.every((f) => f.endsWith(".py"));
   if (!pyOnly && (top.includes("package.json") || [...top, ...src].some((n) => /\.(m?js|cjs)$/.test(n)))) return { kind: "node", command: ["node", "--test"], timeoutSec: 60 };
   if (pyOnly || top.some((n) => n === "pyproject.toml" || n === "requirements.txt" || n === "setup.py" || /\.py$/.test(n)) || src.some((n) => /\.py$/.test(n))) {
-    let py = process.platform === "win32" ? "python" : "python3";
-    for (const v of [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"].map((p) => path.join(root, p))) if (await exists(v)) { py = v; break; }
+    const py = (await venvPython(root)) ?? (process.platform === "win32" ? "python" : "python3");
     if (await canRun(py, ["-m", "pytest", "--version"])) return { kind: "pytest", command: [py, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider", "--continue-on-collection-errors"], timeoutSec: 120 };
   }
   // C/C++ and .NET: the checks are their own program or test class (see frameworkCheckCommand); compiling takes longer.

@@ -998,3 +998,10 @@ test("a project suite that stops loading after the change is told apart from a f
   // No load error: not a collapse.
   assert.ok(!suiteCollapsed(before, { passed: 0, failed: 1, output: "AssertionError: expected 1 to equal 2" }));
 });
+
+test("pytest clashing at a monorepo's root is told apart from failing tests", async () => {
+  const { rootClash } = await import("./verify.js");
+  assert.ok(rootClash("ValueError: Plugin already registered under a different name: /p/lib/cli/tests/conftest.py=<module 'tests.conftest'"));
+  assert.ok(rootClash("_pytest.pathlib.ImportPathMismatchError: ('tests.conftest', '/p/a/tests/conftest.py', ...)"));
+  assert.ok(!rootClash("FAILED tests/test_x.py::test_y - AssertionError"));
+});

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { requestOnly } from "./index.js";
 
@@ -77,4 +78,37 @@ test("node:test spec reporter output gives test names, outcomes and the reasons 
   assert.match(String(r[3]!.failure?.message), /1 !== 2/);
   assert.equal(r[3]!.failure?.expected, "2");
   assert.equal(r[3]!.failure?.actual, "1");
+});
+
+test("a write refused under the home folder moves sandboxed runs to a temporary home", async () => {
+  const { homeWriteDenied, tempHomeEnv } = await import("./surgical.js");
+  assert.ok(homeWriteDenied("PermissionError: [Errno 13] Permission denied: '/Users/u/Library/Application Support/crewai'", "/Users/u"));
+  assert.ok(homeWriteDenied("Error: EACCES: permission denied, mkdir '/home/u/.config/app'", "/home/u"));
+  assert.ok(!homeWriteDenied("PermissionError: [Errno 13] Permission denied: '/tmp/x'", "/Users/u"));
+  assert.ok(!homeWriteDenied("AssertionError: expected 1", "/Users/u"));
+  const env = tempHomeEnv({ HOME: "/Users/u", PATH: "/bin", GOPATH: "/opt/go" }, "/tmp/h");
+  assert.equal(env.HOME, "/tmp/h");
+  assert.equal(env.GOPATH, "/opt/go");
+  assert.equal(env.PATH, "/bin");
+});
+
+test("a monorepo's nested packages come first on PYTHONPATH, so the copy's code is imported", async () => {
+  const { pythonPathFor } = await import("./surgical.js");
+  const d = await (await import("node:fs/promises")).mkdtemp(path.join(os.tmpdir(), "apex-pp-"));
+  const fsp = await import("node:fs/promises");
+  await fsp.writeFile(path.join(d, "pyproject.toml"), "[project]\nname='root'\n");
+  await fsp.mkdir(path.join(d, "lib", "core", "src"), { recursive: true });
+  await fsp.writeFile(path.join(d, "lib", "core", "pyproject.toml"), "[project]\nname='core'\n");
+  const pp = pythonPathFor(d).PYTHONPATH!.split(path.delimiter);
+  assert.ok(pp.includes(path.join(d, "lib", "core", "src")));
+  assert.ok(pp.indexOf(d) < pp.indexOf(path.join(d, "lib", "core", "src")));
+});
+
+test("a scratch copy finds the real project's virtual environment", async () => {
+  const { copyOf, originOf } = await import("./test-runner.js");
+  copyOf.set("/tmp/apex-x/next", "/Users/u/proj");
+  assert.equal(originOf("/tmp/apex-x/next"), "/Users/u/proj");
+  assert.equal(originOf("/tmp/apex-x/next/pkg"), "/Users/u/proj/pkg");
+  assert.equal(originOf("/elsewhere"), "/elsewhere");
+  copyOf.delete("/tmp/apex-x/next");
 });

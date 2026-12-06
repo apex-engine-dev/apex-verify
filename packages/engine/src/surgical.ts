@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { inTestSandbox, readTestOutput, runCommand, testSandboxAvailable, testSandboxProfile } from "./test-runner.js";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import os from "node:os";
+import { copyOf, inTestSandbox, readTestOutput, runCommand, testSandboxAvailable, testSandboxProfile } from "./test-runner.js";
 import { requestOnly } from "./mechanical.js";
 import { promises as fs, constants as fsConstants } from "node:fs";
 import path from "node:path";
@@ -412,9 +413,16 @@ async function linkPackageNodeModules(src: string, dest: string): Promise<void> 
  * a copy with a raise appended still passed 298/298).
  */
 export function pythonPathFor(cwd: string): { PYTHONPATH?: string } {
+  const isPkg = (d: string) => existsSync(path.join(d, "pyproject.toml")) || existsSync(path.join(d, "setup.py")) || existsSync(path.join(d, "setup.cfg"));
+  if (!isPkg(cwd)) return {};
+  // The packages of a monorepo or workspace (lib/crewai, packages/x) are installed editable too, at their real folders:
+  // their copies come first as well (measured: crewAI, lib/crewai/src imported from the real project).
+  const nested: string[] = [];
+  const skip = new Set(["node_modules", ".git", ".venv", "venv", "build", "dist", "__pycache__", "site-packages"]);
+  const sub = (d: string) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".") && !skip.has(e.name)).map((e) => path.join(d, e.name)); } catch { return []; } };
+  for (const a of sub(cwd)) for (const d of [a, ...sub(a)]) if (nested.length < 40 && isPkg(d)) nested.push(existsSync(path.join(d, "src")) ? path.join(d, "src") : d);
   const dirs = [path.join(cwd, "src"), cwd].filter((d) => existsSync(d));
-  if (!existsSync(path.join(cwd, "pyproject.toml")) && !existsSync(path.join(cwd, "setup.py")) && !existsSync(path.join(cwd, "setup.cfg"))) return {};
-  return { PYTHONPATH: [...dirs, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter) };
+  return { PYTHONPATH: [...dirs, ...nested, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter) };
 }
 
 /**
@@ -430,10 +438,24 @@ export function runEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
   return env;
 }
 
+/** Per project: a temporary home folder its sandboxed runs use, because its code writes under the home folder as it loads. */
+const tempHomeFor = new Map<string, string>();
+/** A write refused under the home folder (not under the temporary folder or the copy), as Python and Node report it. */
+export function homeWriteDenied(output: string, home: string | undefined): boolean {
+  if (!home) return false;
+  const h = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:PermissionError|Errno 1\\]|Errno 13\\]|EACCES|EPERM|Operation not permitted|Permission denied)[^\\n]*['"]?${h}/`).test(output);
+}
+/** The run environment with HOME moved to `home`; the tool folders that default to the real home stay where they are. */
+export function tempHomeEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+  const real = env.HOME ?? os.homedir();
+  const keep = (k: string, rel: string) => (env[k] || !existsSync(path.join(real, rel)) ? {} : { [k]: path.join(real, rel) });
+  return { ...env, ...keep("GOPATH", "go"), ...keep("CARGO_HOME", ".cargo"), ...keep("RUSTUP_HOME", ".rustup"), ...keep("npm_config_cache", ".npm"), ...keep("NVM_DIR", ".nvm"), ...keep("PYENV_ROOT", ".pyenv"), ...keep("XDG_CACHE_HOME", ".cache"), HOME: home, USERPROFILE: home };
+}
+
 export interface TestRun { passed: number; failed: number; output: string; exitCode: number | null; seconds: number; /** The run was inside the test sandbox. */ sandboxed?: boolean }
 
 /** Scratch copies made by copyProject, each with the project it is a copy of. */
-const copyOf = new Map<string, string>();
 const projectOf = (dir: string) => copyOf.get(path.resolve(dir)) ?? path.resolve(dir);
 /**
  * Per project: whether its tests run inside the test sandbox, decided by a run of code no model wrote (trustedTestRun).
@@ -464,7 +486,16 @@ export async function runTests(cwd: string, cmd: string[], signal?: AbortSignal,
     const caches = [".cache", ".vite", ".vitest", ".vite-temp"].map((d) => path.join(project, "node_modules", d)).filter((d) => existsSync(d));
     ({ file, args } = inTestSandbox(testSandboxProfile({ writable: [cwd, ...caches], readable: [project], readOnly: [path.join(project, "node_modules")] }), file, args));
   }
-  const r = await runCommand(file, args, { cwd, timeoutMs: timeoutSec * 1000, maxBuffer: 8 << 20, signal, env: { ...runEnv(), CI: "1", FORCE_COLOR: "0", ...pythonPathFor(cwd) } });
+  const env: NodeJS.ProcessEnv = { ...runEnv(), CI: "1", FORCE_COLOR: "0", ...pythonPathFor(cwd) };
+  let r = await runCommand(file, args, { cwd, timeoutMs: timeoutSec * 1000, maxBuffer: 8 << 20, signal, env: sandboxed && tempHomeFor.has(project) ? tempHomeEnv(env, tempHomeFor.get(project)!) : env });
+  // The project's code writes under the home folder as it loads (a data folder in ~/Library/Application Support), which
+  // the sandbox keeps read-only, so nothing ran: run again, still sandboxed, with a fresh temporary home folder, and keep
+  // it for this project (measured: crewAI, importing crewai creates its storage folder; every run UNKNOWN).
+  if (sandboxed && !tempHomeFor.has(project) && process.env.APEX_TEMP_HOME !== "0" && homeWriteDenied(r.stdout + r.stderr, env.HOME) && readTestOutput(r.stdout + r.stderr, r.failed).passed === 0) {
+    const home = mkdtempSync(path.join(os.tmpdir(), "apex-home-"));
+    const again = await runCommand(file, args, { cwd, timeoutMs: timeoutSec * 1000, maxBuffer: 8 << 20, signal, env: tempHomeEnv(env, home) });
+    if (!homeWriteDenied(again.stdout + again.stderr, env.HOME)) { tempHomeFor.set(project, home); r = again; }
+  }
   const output = r.stdout + r.stderr;
   // A run that was killed (timeout, stop) or exited with an error is never a clean pass.
   const t = readTestOutput(output, r.failed);
