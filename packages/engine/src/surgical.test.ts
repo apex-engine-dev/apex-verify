@@ -112,3 +112,21 @@ test("a scratch copy finds the real project's virtual environment", async () => 
   assert.equal(originOf("/elsewhere"), "/elsewhere");
   copyOf.delete("/tmp/apex-x/next");
 });
+
+test("a copy run with the real project's venv imports the copy's code for every editable install", async () => {
+  const fsp = await import("node:fs/promises");
+  const { copyOf } = await import("./test-runner.js");
+  const { editableInCopy, pythonPathFor } = await import("./surgical.js");
+  const real = await fsp.mkdtemp(path.join(os.tmpdir(), "apex-real-")), copy = await fsp.mkdtemp(path.join(os.tmpdir(), "apex-copy-"));
+  const site = path.join(real, ".venv", "lib", "python3.12", "site-packages");
+  await fsp.mkdir(site, { recursive: true });
+  await fsp.mkdir(path.join(real, "python", "mypkg"), { recursive: true });
+  await fsp.mkdir(path.join(copy, "python", "mypkg"), { recursive: true });
+  await fsp.writeFile(path.join(site, "_editable_impl_mypkg.pth"), path.join(real, "python") + "\n");
+  await fsp.writeFile(path.join(site, "__editable___other_0_finder.py"), `MAPPING = {'mypkg': '${path.join(real, "python", "mypkg")}'}\n`);
+  copyOf.set(path.resolve(copy), path.resolve(real));
+  try {
+    assert.deepEqual(editableInCopy(copy), [path.join(path.resolve(copy), "python")]);
+    assert.equal(pythonPathFor(copy).PYTHONPATH!.split(path.delimiter)[0], path.join(path.resolve(copy), "python"));
+  } finally { copyOf.delete(path.resolve(copy)); }
+});

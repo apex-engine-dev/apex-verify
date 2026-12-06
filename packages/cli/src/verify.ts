@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { acceptancePrompt, isJunkPath, testSandboxAvailable, testSandboxProfile, inTestSandbox, runEnv, checkCommand, frameworkCheckCommand, checksOnlyRunner, copyProject, parseTestOutcomes, runCommand, detectTestRunner, draftAcceptance, judgeFailingChecks, setupOnly, readTestOutput, runAcceptance, runTests, missingTool, type ModelClient, type TestRunner } from "apex-verify-engine";
+import { acceptancePrompt, copyOf, isJunkPath, testSandboxAvailable, testSandboxProfile, inTestSandbox, runEnv, checkCommand, frameworkCheckCommand, checksOnlyRunner, copyProject, parseTestOutcomes, runCommand, detectTestRunner, draftAcceptance, judgeFailingChecks, setupOnly, readTestOutput, runAcceptance, runTests, missingTool, type ModelClient, type TestRunner } from "apex-verify-engine";
 import { assertSafeDiff } from "./safe-diff.js";
 import { looksSecret, redactingClient } from "./redact.js";
 import { readRegularFile, stateDir, writePrivateFile } from "./state.js";
@@ -84,7 +84,9 @@ export function networkDenied(msg: string): boolean {
 export function suiteCollapsed(before: { passed: number; output: string }, after: { passed: number; failed: number; output: string }): boolean {
   if (process.env.APEX_COLLAPSE === "0" || before.passed < 5 || after.passed > 0 || after.failed === 0) return false;
   const re = /SyntaxError|IndentationError|TabError|Cannot find module|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|ImportError|ReferenceError: \w+ is not defined|NameError: name '\w+' is not defined/;
-  const strip = (t: string) => t.replace(/\x1b\[[0-9;]*m/g, "");
+  // Without colours, and without the scratch folder's name: the run before and the run after are in different copies
+  // (…/apex-XXXXXX/before/x.py and …/after/x.py), so an error that was already there would otherwise read as new.
+  const strip = (t: string) => t.replace(/\x1b\[[0-9;]*m/g, "").replace(/[^\s'"(]*\/apex-[A-Za-z0-9]{6}\/(?:before|after)\//g, "");
   const line = strip(after.output).split("\n").find((l) => re.test(l))?.trim();
   return !!line && !strip(before.output).includes(line);
 }
@@ -476,6 +478,10 @@ export async function collectChange(o: { dir: string; base?: string; diffFile?: 
         const env = { ...process.env, GIT_INDEX_FILE: path.join(scratch, "index") };
         execFileSync("git", ["-C", top, "read-tree", ...(sub ? [`--prefix=${sub}/`, `${base}:${sub}`] : [base])], { env, stdio: "pipe" });
         execFileSync("git", ["-C", top, "checkout-index", "-a", "-f", `--prefix=${origRoot.replace(/\\/g, "/")}/`], { env, stdio: "pipe", maxBuffer: 1024 * 1024 * 1024 });
+        // The base, written from git, stands for the real project too: its runs use the project's .venv and import the
+        // base's code first, never the real (changed) folder an editable install points at (review: a broken change
+        // whose base copy imported the real folder failed before and after alike, so its regression was hidden).
+        copyOf.set(path.resolve(origRoot), path.resolve(top));
       }
       // The same dependencies as the working copy gets (copyProject links them): without them the baseline test run cannot start.
       try { if (existsSync(path.join(o.dir, "node_modules")) && !existsSync(path.join(orig, "node_modules"))) await fs.symlink(path.join(o.dir, "node_modules"), path.join(orig, "node_modules"), "dir"); } catch { /* none */ }

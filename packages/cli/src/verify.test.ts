@@ -1019,3 +1019,9 @@ test("in a Python monorepo the checks go to the root, and a clash runs the chang
   await fsp.writeFile(path.join(d, "lib/core/pyproject.toml"), "");
   assert.deepEqual(packageTestDirs(d, ["lib/tools/src/tools/db2.py"]), ["lib/tools/tests"]);
 });
+
+test("a load error the original run had, at its own copy's path, is not a collapse", async () => {
+  const { suiteCollapsed } = await import("./verify.js");
+  const before = { passed: 40, output: '40 passed\n  File "/tmp/apex-Ab12Cd/before/pkg/x.py", line 3\nSyntaxError: invalid syntax in /tmp/apex-Ab12Cd/before/pkg/x.py' };
+  assert.ok(!suiteCollapsed(before, { passed: 0, failed: 1, output: "SyntaxError: invalid syntax in /tmp/apex-Ab12Cd/after/pkg/x.py" }));
+});

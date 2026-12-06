@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
-import { copyOf, inTestSandbox, readTestOutput, runCommand, testSandboxAvailable, testSandboxProfile } from "./test-runner.js";
+import { copyOf, originOf, inTestSandbox, readTestOutput, runCommand, testSandboxAvailable, testSandboxProfile } from "./test-runner.js";
 import { requestOnly } from "./mechanical.js";
 import { promises as fs, constants as fsConstants } from "node:fs";
 import path from "node:path";
@@ -414,17 +414,51 @@ async function linkPackageNodeModules(src: string, dest: string): Promise<void> 
  */
 export function pythonPathFor(cwd: string): { PYTHONPATH?: string } {
   const isPkg = (d: string) => existsSync(path.join(d, "pyproject.toml")) || existsSync(path.join(d, "setup.py")) || existsSync(path.join(d, "setup.cfg"));
-  if (!isPkg(cwd)) return {};
+  // A copy run with the real project's .venv: what that venv installed editable points into the real project, so a
+  // test would import the unchanged code. Every such folder's copy comes first, whatever the layout (review: code in
+  // python/mypkg, installed editable, read the original before and after, so a broken change could pass).
+  const remapped = editableInCopy(cwd);
+  if (!isPkg(cwd) && !remapped.length) return {};
   // The packages of a monorepo or workspace (lib/crewai, packages/x) are installed editable too, at their real folders:
   // their copies come first as well (measured: crewAI, lib/crewai/src imported from the real project).
   const nested: string[] = [];
-  const skip = new Set(["node_modules", ".git", ".venv", "venv", "build", "dist", "__pycache__", "site-packages"]);
+  const skip = new Set(["node_modules", ".git", ".venv", "venv", "build", "dist", "__pycache__", "site-packages", "tests", "test", "testing", "fixtures", "examples", "example", "docs", "doc", "benchmarks"]);
   const sub = (d: string) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".") && !skip.has(e.name)).map((e) => path.join(d, e.name)); } catch { return []; } };
-  for (const a of sub(cwd)) for (const d of [a, ...sub(a)]) if (nested.length < 40 && isPkg(d)) nested.push(existsSync(path.join(d, "src")) ? path.join(d, "src") : d);
-  const dirs = [path.join(cwd, "src"), cwd].filter((d) => existsSync(d));
-  return { PYTHONPATH: [...dirs, ...nested, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter) };
+  if (isPkg(cwd)) for (const a of sub(cwd)) for (const d of [a, ...sub(a)]) if (nested.length < 40 && isPkg(d)) nested.push(existsSync(path.join(d, "src")) ? path.join(d, "src") : d);
+  const dirs = isPkg(cwd) ? [path.join(cwd, "src"), cwd].filter((d) => existsSync(d)) : [];
+  return { PYTHONPATH: [...new Set([...remapped, ...dirs, ...nested, process.env.PYTHONPATH].filter((x): x is string => !!x))].join(path.delimiter) };
 }
 
+/** For a scratch copy: the folders the real project's virtual environment imports from the real project (editable
+ *  installs: a .pth line, or a setuptools editable finder's mapping), as the same folders inside the copy. */
+export function editableInCopy(cwd: string): string[] {
+  const real = originOf(cwd);
+  if (real === path.resolve(cwd)) return [];
+  const out: string[] = [];
+  const toCopy = (p: string) => { const r = path.resolve(p); if (r === real || r.startsWith(real + path.sep)) { const c = path.join(path.resolve(cwd), r.slice(real.length)); if (existsSync(c)) out.push(c); } };
+  for (const venv of [".venv", "venv"]) {
+    const lib = path.join(real, venv, "lib");
+    let sites: string[] = [];
+    try { sites = readdirSync(lib).filter((d) => d.startsWith("python")).map((d) => path.join(lib, d, "site-packages")); } catch { /* none */ }
+    sites.push(path.join(real, venv, "Lib", "site-packages"));
+    for (const site of sites) {
+      let names: string[] = [];
+      try { names = readdirSync(site); } catch { continue; }
+      for (const n of names) {
+        if (n.endsWith(".pth")) {
+          let t = ""; try { t = readFileSync(path.join(site, n), "utf8"); } catch { continue; }
+          for (const l of t.split("\n")) { const v = l.trim(); if (v && !v.startsWith("#") && !v.startsWith("import ") && path.isAbsolute(v)) toCopy(v); }
+        } else if (/^__editable__.*finder\.py$/.test(n)) {
+          let t = ""; try { t = readFileSync(path.join(site, n), "utf8"); } catch { continue; }
+          // MAPPING: {'pkg': '/real/path/to/pkg'}: the folder that holds the package goes first.
+          for (const m of t.matchAll(/:\s*'([^']+)'/g)) toCopy(path.dirname(m[1]!));
+        }
+      }
+    }
+    if (out.length) break;
+  }
+  return [...new Set(out)];
+}
 /**
  * The environment for code Apex did not write itself (the project's tests on a version a model wrote, generated
  * checks, probe scripts): what a test runner needs to start, and nothing that names a key, token or password. The
