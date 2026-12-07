@@ -482,6 +482,19 @@ export async function collectChange(o: { dir: string; base?: string; diffFile?: 
         // base's code first, never the real (changed) folder an editable install points at (review: a broken change
         // whose base copy imported the real folder failed before and after alike, so its regression was hidden).
         copyOf.set(path.resolve(origRoot), path.resolve(top));
+        // Files git ignores but the project needs to load (Prefect writes prefect/_build_info.py at install time) are
+        // in the working copy, so the base gets them too, or its code cannot import and "before" cannot run. They are
+        // never part of the change; dependency, cache and environment folders stay out, and big files are skipped.
+        try {
+          const ign = git(top, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...(sub ? [sub] : [])]).split("\0").filter(Boolean);
+          let copied = 0;
+          for (const f of ign) {
+            if (copied >= 2000 || isJunkPath(f.split("/")) || f.split("/").some((d) => d.startsWith(".") && d !== ".")) continue;
+            const from = path.join(top, f), to = path.join(origRoot, f);
+            try { const st = await fs.lstat(from); if (!st.isFile() || st.size > 1024 * 1024 || existsSync(to)) continue; } catch { continue; }
+            await fs.mkdir(path.dirname(to), { recursive: true }); await fs.copyFile(from, to); copied++;
+          }
+        } catch { /* nothing ignored */ }
       }
       // The same dependencies as the working copy gets (copyProject links them): without them the baseline test run cannot start.
       try { if (existsSync(path.join(o.dir, "node_modules")) && !existsSync(path.join(orig, "node_modules"))) await fs.symlink(path.join(o.dir, "node_modules"), path.join(orig, "node_modules"), "dir"); } catch { /* none */ }

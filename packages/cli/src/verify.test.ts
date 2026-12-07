@@ -1025,3 +1025,21 @@ test("a load error the original run had, at its own copy's path, is not a collap
   const before = { passed: 40, output: '40 passed\n  File "/tmp/apex-Ab12Cd/before/pkg/x.py", line 3\nSyntaxError: invalid syntax in /tmp/apex-Ab12Cd/before/pkg/x.py' };
   assert.ok(!suiteCollapsed(before, { passed: 0, failed: 1, output: "SyntaxError: invalid syntax in /tmp/apex-Ab12Cd/after/pkg/x.py" }));
 });
+
+test("files git ignores that the project generates are in the original code too, but secrets and caches are not", async () => {
+  const d = repo();
+  write(d, ".gitignore", "src/_build_info.py\n.env\n__pycache__/\n");
+  execFileSync("git", ["-C", d, "add", ".gitignore"]); execFileSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "ignore"]);
+  write(d, "src/_build_info.py", "VERSION = '1'\n");
+  write(d, ".env", "TOKEN=secret\n");
+  fs.mkdirSync(path.join(d, "src/__pycache__")); write(d, "src/__pycache__/x.pyc", "junk");
+  write(d, "src/slug.js", "export const x = 2;\n");
+  const { collectChange } = await import("./verify.js");
+  const c = await collectChange({ dir: d });
+  try {
+    assert.ok(fs.existsSync(path.join(c.orig, "src/_build_info.py")), "the generated file reaches the original copy");
+    assert.ok(!fs.existsSync(path.join(c.orig, ".env")), "a dot file stays out");
+    assert.ok(!fs.existsSync(path.join(c.orig, "src/__pycache__/x.pyc")), "caches stay out");
+    assert.ok(c.changes.every((x) => x.path !== "src/_build_info.py"), "the generated file is not part of the change");
+  } finally { await c.cleanup(); }
+});
