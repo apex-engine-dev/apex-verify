@@ -523,7 +523,7 @@ export async function runTests(cwd: string, cmd: string[], signal?: AbortSignal,
     const caches = [".cache", ".vite", ".vitest", ".vite-temp"].map((d) => path.join(project, "node_modules", d)).filter((d) => existsSync(d));
     ({ file, args } = inTestSandbox(testSandboxProfile({ writable: [cwd, ...caches], readable: [project], readOnly: [path.join(project, "node_modules")] }), file, args));
   }
-  const env: NodeJS.ProcessEnv = { ...runEnv(), CI: "1", FORCE_COLOR: "0", ...pythonPathFor(cwd) };
+  const env: NodeJS.ProcessEnv = { ...runEnv(), CI: "1", FORCE_COLOR: "0", ...pythonPathFor(cwd), ...venvActivation(cmd[0]) };
   let r = await runCommand(file, args, { cwd, timeoutMs: timeoutSec * 1000, maxBuffer: 8 << 20, signal, env: sandboxed && tempHomeFor.has(project) ? tempHomeEnv(env, tempHomeFor.get(project)!) : env });
   // The project's code writes under the home folder as it loads (a data folder in ~/Library/Application Support), which
   // the sandbox keeps read-only, so nothing ran: run again, still sandboxed, with a fresh temporary home folder, and keep
@@ -606,3 +606,11 @@ export function expectedLoadError(wanted: Array<{ name: string; file: string }>,
   };
 }
 
+
+/** A run with a virtual environment's Python sees that environment's programs too, as if it were activated (measured:
+ *  Prefect's test server starts `uvicorn` by name; with .venv/bin off PATH every core test failed to set up). */
+export function venvActivation(python: string | undefined): NodeJS.ProcessEnv {
+  const m = python ? /^(.*[\\/](?:\.venv|venv))[\\/](bin|Scripts)[\\/]python[\d.]*(?:\.exe)?$/.exec(python) : null;
+  if (!m) return {};
+  return { VIRTUAL_ENV: m[1], PATH: `${path.join(m[1]!, m[2]!)}${path.delimiter}${process.env.PATH ?? ""}` };
+}

@@ -134,3 +134,13 @@ test("a copy run with the real project's venv imports the copy's code for every 
     assert.equal(pythonPathFor(copy).PYTHONPATH!.split(path.delimiter)[0], path.join(path.resolve(copy), "python"));
   } finally { copyOf.delete(path.resolve(copy)); }
 });
+
+test("a run with a virtual environment's Python has that environment's programs on PATH", async () => {
+  const { venvActivation } = await import("./surgical.js");
+  const p = await import("node:path");
+  const env = venvActivation("/w/proj/.venv/bin/python");
+  assert.equal(env.VIRTUAL_ENV, "/w/proj/.venv");
+  assert.ok(env.PATH!.startsWith(p.join("/w/proj/.venv", "bin") + p.delimiter));
+  assert.deepEqual(venvActivation("python3"), {});
+  assert.deepEqual(venvActivation("/usr/bin/python3"), {});
+});
