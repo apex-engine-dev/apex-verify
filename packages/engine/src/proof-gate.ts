@@ -75,7 +75,13 @@ export function checkFilePath(files: string[], py: boolean, ts = false, rust = f
   let testDir = most && most[1] >= 3 && process.env.APEX_CHECK_DIR !== "0" ? most[0] : dirs[0] ?? most?.[0];
   testDir ??= py ? "tests/" : "test/";
   const spec = !py && own.filter((f) => /\.spec\./.test(f)).length > own.filter((f) => /\.test\./.test(f)).length;
-  return py ? `${testDir}test_apex_task_check.py` : `${testDir}apex-task-check.${spec ? "spec" : "test"}.${ts ? "ts" : "js"}`;
+  // The extension the project's own tests use, when it has enough of them: a runner may collect only those (measured:
+  // gh-aw's actions/setup/js has a tsconfig but collects only *.test.{js,cjs}; a .test.ts check was never run).
+  const exts = new Map<string, number>();
+  for (const f of own) { const m = /\.((?:[cm]?[jt]s)x?)$/.exec(f); if (m) exts.set(m[1]!, (exts.get(m[1]!) ?? 0) + 1); }
+  const top = [...exts.entries()].sort((a, b) => b[1] - a[1])[0];
+  const ext = top && top[1] >= 3 && process.env.APEX_CHECK_EXT !== "0" ? top[0] : ts ? "ts" : "js";
+  return py ? `${testDir}test_apex_task_check.py` : `${testDir}apex-task-check.${spec ? "spec" : "test"}.${ext}`;
 }
 
 /** File checks, for a change with no code in it: what the task says the files must contain, read with node:fs. */

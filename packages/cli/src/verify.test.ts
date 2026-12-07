@@ -1050,3 +1050,11 @@ test("a local service the tests start that cannot be reached is setup, not behav
   assert.ok(serviceUnreachable("Error: connect ECONNREFUSED 127.0.0.1:5432"));
   assert.ok(!serviceUnreachable("AssertionError: expected 'Completed' got 'Pending'"));
 });
+
+test("the check file uses the extension the project's own tests use, so a runner that collects only those finds it", async () => {
+  const { checkFilePath } = await import("apex-verify-engine");
+  const cjs = ["a.test.cjs", "b.test.cjs", "c.test.cjs", "tsconfig.json"];
+  assert.equal(checkFilePath(cjs, false, true), "apex-task-check.test.cjs");
+  assert.equal(checkFilePath(["src/a.test.ts", "src/b.test.ts", "src/c.test.ts"], false, true), "src/apex-task-check.test.ts");
+  assert.equal(checkFilePath(["test/a.test.js"], false, true), "test/apex-task-check.test.ts");
+});
