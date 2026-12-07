@@ -310,6 +310,12 @@ export async function detectTestRunner(root: string, override?: string): Promise
   if (plainNode && !/[;&|<>`$()'"\\]/.test(script)) return { kind: "node", command: script.trim().split(/\s+/), timeoutSec: 90 };
   // Dependencies must be installed for the script to mean anything; a script that runs node itself in a project that declares none (a zero-dependency library) needs no node_modules.
   if (real && ((!declaresDeps && /^[ \t]*node\b/.test(script)) || (await exists(path.join(root, "node_modules"))))) return { kind: "npm", command: await packageManagerTest(root), timeoutSec: 180 };
+  // A Go or Rust module at the root with no package.json there is a Go or Rust project, even when a folder inside it
+  // holds node:test files (gh-aw: Go at the root, JavaScript actions in actions/setup/js; its Go changes went unchecked).
+  if (!(await exists(path.join(root, "package.json")))) {
+    if (await exists(path.join(root, "go.mod"))) return { kind: "go", command: ["go", "test", "-count=1", "-v", "./..."], timeoutSec: 240 };
+    if (await exists(path.join(root, "Cargo.toml"))) return { kind: "cargo", command: ["cargo", "test"], timeoutSec: 300 };
+  }
   if (await findFile(root, async (name, full) => /\.test\.[mc]?js$/.test(name) && /node:test/.test(await fs.readFile(full, "utf8").catch(() => "")))) {
     return { kind: "node", command: ["node", "--test"], timeoutSec: 90 };
   }

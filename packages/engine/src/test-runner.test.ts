@@ -297,3 +297,12 @@ test("pytest's captured log lines are not read as failing checks", () => {
   const names = parseTestOutcomes(out).map((o) => `${o.name}:${o.ok}`);
   assert.deepEqual(names, ["tests/test_apex_task_check.py::test_skips_missing:false", "tests/test_broken.py:false", "tests/test_apex_task_check.py::test_keeps_others:true"]);
 });
+
+test("a Go module at the root is a Go project even when a subfolder holds node:test files", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "apex-gojs-"));
+  await fs.writeFile(path.join(root, "go.mod"), "module example.com/x\n\ngo 1.22\n");
+  await fs.mkdir(path.join(root, "actions", "js"), { recursive: true });
+  await fs.writeFile(path.join(root, "actions", "js", "a.test.cjs"), "const test = require('node:test');\n");
+  await fs.writeFile(path.join(root, "actions", "js", "b.test.js"), "import test from 'node:test';\n");
+  assert.equal((await detectTestRunner(root))?.kind, "go");
+});
