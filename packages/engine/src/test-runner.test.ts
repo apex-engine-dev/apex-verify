@@ -306,3 +306,12 @@ test("a Go module at the root is a Go project even when a subfolder holds node:t
   await fs.writeFile(path.join(root, "actions", "js", "b.test.js"), "import test from 'node:test';\n");
   assert.equal((await detectTestRunner(root))?.kind, "go");
 });
+
+test("a long check run keeps its summary at the end, where each check's result is read from", async () => {
+  const { headTail } = await import("./proof-gate.js");
+  const long = "header\n" + "traceback line\n".repeat(10_000) + "ERROR test_apex_task_check.py::test_a - RuntimeError: Timed out while attempting to connect\n";
+  const kept = headTail(long, 60_000);
+  assert.ok(kept.length <= 60_100);
+  assert.deepEqual(parseTestOutcomes(kept).map((o) => o.name), ["test_apex_task_check.py::test_a"]);
+  assert.ok(kept.startsWith("header"));
+});

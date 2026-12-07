@@ -156,15 +156,15 @@ export async function runAcceptance(root: string, a: Pick<Acceptance, "path" | "
     if (a.framework === "go") {
       const started = [...t.output.matchAll(/^=== RUN\s+(\S+)/gm)].map((m) => m[1]!), ended = new Set([...t.output.matchAll(/^\s*--- (?:PASS|FAIL|SKIP): (\S+)/gm)].map((m) => m[1]!));
       const cut = started.filter((n) => !ended.has(n) && !n.includes("/"));
-      if (cut.length && !/^\s*--- FAIL:/m.test(t.output)) return { passed: 0, failed: 0, loadError: `the check run was cut off before ${cut[0]} finished (the time limit, or a long build)`, failures: t.output.slice(-3000), output: t.output.slice(0, 60_000) };
+      if (cut.length && !/^\s*--- FAIL:/m.test(t.output)) return { passed: 0, failed: 0, loadError: `the check run was cut off before ${cut[0]} finished (the time limit, or a long build)`, failures: t.output.slice(-3000), output: headTail(t.output, 60_000) };
     }
     const ccBuild = a.framework === "cc" && !/^1\.\.\d+/m.test(t.output) ? (t.output.split("\n").find((l) => /error|undefined|Undefined symbols|not found/i.test(l)) ?? "the check did not compile").trim().slice(0, 300) : null;
-    if (ccBuild) return { passed: 0, failed: 0, loadError: `did not compile or link: ${ccBuild}`, failures: t.output.slice(0, 3000), output: t.output.slice(0, 60_000) };
+    if (ccBuild) return { passed: 0, failed: 0, loadError: `did not compile or link: ${ccBuild}`, failures: t.output.slice(0, 3000), output: headTail(t.output, 60_000) };
     const loadError = checksLoadError(t.output) ?? (t.passed + t.failed === 0 ? (t.output.trim().split("\n").find((l) => /Error|error/.test(l)) ?? "no test ran").slice(0, 300) : null);
     const out = a.framework === "jest" ? jestToTap(t.output) : a.framework === "cargo" ? cargoToTap(t.output) : a.framework === "go" ? goToTap(t.output) : a.framework === "dotnet" ? dotnetToTap(t.output) : t.output;
     // dotnet's own counts include the whole test project and the build: count the converted check results instead.
-    if (a.framework === "dotnet" && /^1\.\.\d+/m.test(out)) { const p = /# pass (\d+)/.exec(out), f = /# fail (\d+)/.exec(out); return { passed: Number(p?.[1] ?? 0), failed: Number(f?.[1] ?? 0), loadError: null, failures: Number(f?.[1] ?? 0) ? failures(out, 3000) : "", output: out.slice(0, 60_000) }; }
-    return { passed: t.passed, failed: t.failed, loadError, failures: t.failed || loadError ? failures(out, 3000) : "", output: out.slice(0, 60_000) };
+    if (a.framework === "dotnet" && /^1\.\.\d+/m.test(out)) { const p = /# pass (\d+)/.exec(out), f = /# fail (\d+)/.exec(out); return { passed: Number(p?.[1] ?? 0), failed: Number(f?.[1] ?? 0), loadError: null, failures: Number(f?.[1] ?? 0) ? failures(out, 3000) : "", output: headTail(out, 60_000) }; }
+    return { passed: t.passed, failed: t.failed, loadError, failures: t.failed || loadError ? failures(out, 3000) : "", output: headTail(out, 60_000) };
   } finally {
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -285,4 +285,13 @@ export function setupOnly(out: string): string | null {
  *  checks were all \`async def test_\` and read as "no tests"). */
 export function countTests(code: string, py: boolean, fw?: string): number {
   return (code.match(py ? /^\s*(?:async\s+)?def test_/gm : fw === "cargo" ? /#\[test\]/g : fw === "go" ? /^func Test\w+\(/gm : fw === "cc" ? /\bcheck\s*\(\s*"/g : fw === "dotnet" ? /\[(?:Fact|Theory|Test|TestCase|TestMethod)\b/g : /(?:^|[^\w.])(?:test|it|t)\s*\(\s*["'`]/gm) ?? []).length;
+}
+
+/** A long run's output, capped with its start and its end kept: pytest and go test print the summary every check result
+ *  is read from last, after the tracebacks (measured: Prefect, 11 long tracebacks pushed the summary past a head-only
+ *  cap, so no check had a name or message and a setup failure in every check read as NOT READY). */
+export function headTail(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const head = s.slice(0, Math.floor(max * 0.25)), tail = s.slice(s.length - Math.floor(max * 0.75));
+  return `${head}\n...\n${tail.slice(tail.indexOf("\n") + 1)}`;
 }
