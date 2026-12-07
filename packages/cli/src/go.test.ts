@@ -36,3 +36,17 @@ test("go: a correct change is READY, a wrong one NOT READY with expected and act
   assert.equal(bad.verdict, "not_ready", JSON.stringify(bad.reasons));
   assert.ok(bad.checks.failedChecks.some((c) => /hello-big-world/.test(c.expected ?? "") || /hello_big_world/.test(c.actual ?? "")), JSON.stringify(bad.checks.failedChecks));
 });
+
+test("go: a test already failing in the package does not read as a failed check", { skip, timeout: 600_000 }, async () => {
+  process.env.APEX_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "apex-go-cache-"));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "apex-gomod-"));
+  write(d, "go.mod", "module example.com/slug\n\ngo 1.21\n");
+  write(d, "slug.go", lib("return strings.ToLower(s)"));
+  write(d, "slug_test.go", "package slug\n\nimport \"testing\"\n\nfunc TestLower(t *testing.T) { if Slugify(\"A\") != \"a\" { t.Fatal(\"no\") } }\n\nfunc TestAlreadyBroken(t *testing.T) { t.Fatal(\"broken before any change\") }\n");
+  git(d, "init", "-q"); git(d, "add", "-A"); git(d, "commit", "-q", "-m", "init");
+  write(d, "slug.go", lib("return strings.Join(strings.Fields(strings.ToLower(s)), \"-\")"));
+  const good = await verify({ dir: d, task: TASK, checker: { client: model, model: "m" }, cache: false, timeoutSec: 240 });
+  assert.equal(good.verdict, "ready", JSON.stringify(good.reasons) + good.warnings.join("|"));
+  assert.equal(good.checks.failed, 0);
+  assert.equal(good.checks.passed, 2);
+});

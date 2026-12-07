@@ -143,6 +143,12 @@ export async function runAcceptance(root: string, a: Pick<Acceptance, "path" | "
       if (fsSync.existsSync(own)) cmdRun = [own, ...a.run.slice(3)];
       else if (top && fsSync.existsSync(top)) cmdRun = [top, ...a.run.slice(3)];
     }
+    // Go runs a whole package: only the check file's own tests run, or a test already failing in that package reads
+    // as a failed check (measured: gh-aw, a package with one failing test, "0 passed, 1 failed" for a passing check).
+    if (a.framework === "go" && cmdRun[0] === "go" && !cmdRun.includes("-run")) {
+      const names = [...a.code.matchAll(/^func (Test\w+)\s*\(/gm)].map((m) => m[1]!);
+      if (names.length) cmdRun = [...cmdRun.slice(0, -1), "-run", `^(${names.join("|")})$`, cmdRun[cmdRun.length - 1]!];
+    }
     const t = await runTests(dir, cmdRun, signal, timeoutSec);
     // A C/C++ check that did not compile or link never printed its plan: that is a load error, not a failing check.
     // A Go check that started and never finished ("=== RUN TestX" with no "--- PASS/FAIL: TestX") was cut off by the
