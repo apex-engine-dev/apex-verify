@@ -106,11 +106,13 @@ test("a monorepo's nested packages come first on PYTHONPATH, so the copy's code 
 
 test("a scratch copy finds the real project's virtual environment", async () => {
   const { copyOf, originOf } = await import("./test-runner.js");
-  copyOf.set("/tmp/apex-x/next", "/Users/u/proj");
-  assert.equal(originOf("/tmp/apex-x/next"), "/Users/u/proj");
-  assert.equal(originOf("/tmp/apex-x/next/pkg"), "/Users/u/proj/pkg");
-  assert.equal(originOf("/elsewhere"), "/elsewhere");
-  copyOf.delete("/tmp/apex-x/next");
+  const { default: path } = await import("node:path");
+  const copy = path.resolve("/tmp/apex-x/next"), real = path.resolve("/Users/u/proj");
+  copyOf.set(copy, real);
+  assert.equal(originOf(copy), real);
+  assert.equal(originOf(path.join(copy, "pkg")), path.join(real, "pkg"));
+  assert.equal(originOf("/elsewhere"), path.resolve("/elsewhere"));
+  copyOf.delete(copy);
 });
 
 test("a copy run with the real project's venv imports the copy's code for every editable install", async () => {
