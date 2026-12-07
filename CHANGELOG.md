@@ -2,7 +2,7 @@
 
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
-## Unreleased
+## 0.3.15 (2026-12-07)
 Found by checking real merged agent fixes against the issues they closed (task = the issue text only). Before these fixes, all 19 Prefect and gh-aw cases were UNKNOWN or NOT READY; now **10 READY, 9 UNKNOWN, 0 NOT READY**, and every NOT READY on the way was confirmed by hand as a false alarm, then fixed. **Prefect (10):** 5 READY, with its own tests running (231 to 796 per case); 5 UNKNOWN. **gh-aw (9):** 5 READY, 4 UNKNOWN. Tests-only verdicts on all 200 benchmark changes are unchanged.
 - **Go checks run only the check file's own tests**, so a test already failing in that package never reads as a failed check (gh-aw: a correct fix was NOT READY).
 - **A long check run keeps the end of its output**, where pytest and go test print each result (Prefect: 11 tracebacks pushed the summary out, and a setup failure read as NOT READY).
@@ -14,7 +14,8 @@ Found by checking real merged agent fixes against the issues they closed (task =
 - **A Go or Rust module at the root is a Go or Rust project** even when a subfolder holds node:test files (gh-aw had read as "no language").
 - **The check file uses the extension the project's own tests use** (`.test.cjs`), so a runner that collects only those finds it.
 - **pytest's captured log lines are not read as failing checks**, and **a document under specs/ or tests/ is not a test file**.
-- **Checks are told:** fake errors with the type the project's code raises (not one copied from the task's traceback), and run commands without waiting for input.
+- **A type check that was already broken all over is not a regression source.** When it reported 100+ errors before the change, a new error of a kind it already reported 10+ times is the same setup (ioBroker: root tsc ignores each package's path aliases; two correct fixes were NOT READY, now no type regression).
+- **Checks are told:** fake errors with the type the project's code raises (not one copied from the task's traceback), run commands without waiting for input, and fake a network client in the form the code calls it (`axios(url)` is not `axios.get`).
 
 ## 0.3.14 (2026-12-06)
 Found by mastering two more repositories one at a time: mongoose (JavaScript) and crewAI (a Python monorepo). Each case runs a real merged fix and a broken copy of it (part of the fix taken out) through Apex verify. **mongoose:** 12 of 16 cases fully right, no broken copy passed; before these fixes 7 broken copies were UNKNOWN. **crewAI:** every run was UNKNOWN before these fixes; on the build one fix before this release, 10 of 11 correct fixes were READY and no broken copy passed. Tests-only verdicts on all 200 benchmark changes are unchanged.

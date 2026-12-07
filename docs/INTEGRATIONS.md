@@ -4,7 +4,7 @@ Apex verify does not replace your agent. It checks what the agent changed. Pick 
 
 | Where | How | Can it stop the agent from saying "done"? |
 |---|---|---|
-| **Any terminal** | `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.14/apex-verify-0.3.14.tgz verify "what the change should do"` | You read the verdict. Exit code 0 ready, 1 not ready, 3 unknown. |
+| **Any terminal** | `npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.15/apex-verify-0.3.15.tgz verify "what the change should do"` | You read the verdict. Exit code 0 ready, 1 not ready, 3 unknown. |
 | **Claude Code** | the Apex verify plugin (below): a Stop hook, a skill and an MCP tool | **Yes.** The hook hands the reasons back and Claude keeps working. |
 | **Codex CLI** | a Stop hook and/or the MCP tool (below) | **Yes**, same mechanism. |
 | **Gemini CLI** | an `AfterAgent` hook and/or the MCP tool | **Yes**, tested in a real session (below). |
@@ -40,7 +40,7 @@ Set `GEMINI_API_KEY` (or `OPENAI_API_KEY` and `APEX_CHECKER_MODEL`) in the envir
 Manual hook instead of the plugin (`.claude/settings.json`). Hooks run on every stop, so these snippets and the plugin are **pinned to a release** (`v0.3.7`): a mutable `latest` URL would let a future release change what runs inside your agent. Bump the version when you upgrade:
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.14/apex-verify.tgz verify --hook", "timeout": 300 } ] } ] } }
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.15/apex-verify.tgz verify --hook", "timeout": 300 } ] } ] } }
 ```
 
 ## Codex CLI
@@ -48,10 +48,10 @@ Manual hook instead of the plugin (`.claude/settings.json`). Hooks run on every 
 Codex documents the same Stop hook contract (`decision: block` plus `reason`; `stop_hook_active` is honoured). **Status: not yet run inside Codex**; hooks you add there must be trusted once with `/hooks`. What the test suite covers, and what it does not: [docs/integration-evidence/codex-hook-2026-11-23.md](integration-evidence/codex-hook-2026-11-23.md). In `~/.codex/hooks.json` (or `.codex/hooks.json` in a trusted project):
 
 ```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.14/apex-verify.tgz verify --hook", "timeout": 300 } ] } ] } }
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.15/apex-verify.tgz verify --hook", "timeout": 300 } ] } ] } }
 ```
 
-MCP tool: `codex mcp add apex -- npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.14/apex-verify-0.3.14.tgz verify --mcp`
+MCP tool: `codex mcp add apex -- npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.15/apex-verify-0.3.15.tgz verify --mcp`
 
 ## Gemini CLI
 
@@ -59,7 +59,7 @@ In `.gemini/settings.json` (project) or `~/.gemini/settings.json`:
 
 ```json
 { "hooksConfig": { "enabled": true },
-  "hooks": { "AfterAgent": [ { "hooks": [ { "type": "command", "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.14/apex-verify.tgz verify --hook", "timeout": 300000 } ] } ] } }
+  "hooks": { "AfterAgent": [ { "hooks": [ { "type": "command", "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.15/apex-verify.tgz verify --hook", "timeout": 300000 } ] } ] } }
 ```
 
 Gemini sends the request as `prompt` and treats `decision: "block"` as a retry, so it works like the Claude Code hook. Tested with Gemini CLI 0.32.1: a wrong `slugify` was blocked with the failing check, the agent fixed it and finished; a correct change got `READY`. (Gemini asks you to trust project-level hooks the first time.)
@@ -69,7 +69,7 @@ Gemini sends the request as `prompt` and treats `decision: "block"` as a retry, 
 In `.cursor/hooks.json` (project) or `~/.cursor/hooks.json`:
 
 ```json
-{ "version": 1, "hooks": { "stop": [ { "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.14/apex-verify.tgz verify --hook", "timeout": 300, "loop_limit": 3 } ] } }
+{ "version": 1, "hooks": { "stop": [ { "command": "npx --yes https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.15/apex-verify.tgz verify --hook", "timeout": 300, "loop_limit": 3 } ] } }
 ```
 
 Cursor sends `workspace_roots`, `conversation_id` and `status` (not `cwd`) and continues the agent when the hook prints `followup_message`; Apex verify detects that input and prints both `followup_message` and `decision: block`. An aborted or errored run is not verified. **Status: written to Cursor's documented hook format and tested with that input shape, but not yet run inside the Cursor app**; Cursor's own forum reports stop-hook follow-ups being unreliable in some versions, so please tell us what you see.
@@ -77,7 +77,7 @@ Cursor sends `workspace_roots`, `conversation_id` and `status` (not `cwd`) and c
 ## Any MCP client (Cursor, Gemini CLI, Claude Desktop, ...)
 
 ```json
-{ "mcpServers": { "apex": { "command": "npx", "args": ["--yes", "https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.14/apex-verify-0.3.14.tgz", "verify", "--mcp"] } } }
+{ "mcpServers": { "apex": { "command": "npx", "args": ["--yes", "https://github.com/apex-engine-dev/apex-verify/releases/download/v0.3.15/apex-verify-0.3.15.tgz", "verify", "--mcp"] } } }
 ```
 
 The tool is `verify_change(task, dir?, base?)`. Add a line to your `AGENTS.md` / `CLAUDE.md` so the agent uses it: *"Before you say a task is done, call verify_change with the user's request. Never claim success on NOT READY or UNKNOWN."* (A rule file only asks; the Stop hook enforces.)

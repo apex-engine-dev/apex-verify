@@ -37,6 +37,7 @@ Found a version that made things worse? [Open an issue](https://github.com/apex-
 
 | Version | Date | Headline | Verdicts |
 |---|---|---|---|
+| [0.3.15](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.15) | 2026-12-07 | Real merged agent fixes from Prefect, gh-aw and ioBroker: 0 NOT READY left, every false alarm found by hand and fixed |
 | [0.3.14](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.14) | 2026-12-06 | Python monorepos and editable installs work; a change that stops tests loading is a regression; mongoose and crewAI mastered |
 | [0.3.13](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.13) | 2026-12-05 | Measured on 246 real merged pull requests from 112 repositories: fewer correct fixes blocked (22 → 13 on the cases shared with 0.3.12), no broken copy passed; checks test the result, not a suggested fix, and setup failures never block |
 | [0.3.12](https://github.com/apex-engine-dev/apex-verify/releases/tag/v0.3.12) | 2026-12-02 | Flaky old tests re-run; a cut-short run before the change is not a baseline; removals the task asks for warn | yes: 4 false NOT READY on real PRs cleared; benchmark tests-only verdicts unchanged |
