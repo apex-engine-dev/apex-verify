@@ -284,3 +284,16 @@ test("a project that configures pytest is detected even when its test files are 
   await fs.writeFile(path.join(root, "pyproject.toml"), '[project]\nname = "x"\n\n[tool.pytest.ini_options]\npython_files = "tests/*.py"\n');
   assert.equal((await detectTestRunner(root))?.kind, "pytest");
 });
+
+test("pytest's captured log lines are not read as failing checks", () => {
+  const out = [
+    "------------------------------ Captured log call -------------------------------",
+    "ERROR    SemPy:_log.py:393 {'func': 'pkg.f', 'total_seconds': 0.0002}",
+    "=========================== short test summary info ============================",
+    "FAILED tests/test_apex_task_check.py::test_skips_missing - Exception: not found",
+    "ERROR tests/test_broken.py - ImportError: no module",
+    "PASSED tests/test_apex_task_check.py::test_keeps_others",
+  ].join("\n");
+  const names = parseTestOutcomes(out).map((o) => `${o.name}:${o.ok}`);
+  assert.deepEqual(names, ["tests/test_apex_task_check.py::test_skips_missing:false", "tests/test_broken.py:false", "tests/test_apex_task_check.py::test_keeps_others:true"]);
+});

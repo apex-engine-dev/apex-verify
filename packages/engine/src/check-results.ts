@@ -43,7 +43,9 @@ export function parseTestOutcomes(output: string): TestOutcome[] {
       continue;
     }
     const py = /^(PASSED|FAILED|ERROR)\s+(.+?)(?:\s+-\s+(.*))?$/.exec(line.trim());
-    if (py) {
+    // A test id names a test file ("tests/x.py::name", or "tests/x.py" for a collection error). pytest's captured
+    // log lines look alike ("ERROR    SemPy:_log.py:393 {...}") and were read as failing checks (semantic-link-labs).
+    if (py && /::|\.py$/.test(py[2].split(/\s/)[0])) {
       const ok = py[1] === "PASSED";
       const message = (py[3] ?? "").trim();
       const cmp = /assert\s+(.+?)\s*==\s*(.+)$/.exec(message);
