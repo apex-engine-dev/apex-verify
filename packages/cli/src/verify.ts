@@ -987,7 +987,14 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
         // a Prisma client that was never generated), not an error the change introduced.
         const changedNames = c.changes.map((x) => path.posix.basename(x.path));
         const setupLine = (l: string) => /TS2307|Cannot find module/i.test(l) && !changedNames.some((n) => l.includes(n));
-        const fresh = lines(after).filter((l) => !was.has(l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")) && !setupLine(l) && !/^\s*(?:\S+:typecheck: )?(?:ERROR|Found \d+ error|ERR_PNPM|\s*ELIFECYCLE)/.test(l.replace(/\x1b\[[0-9;]*m/g, "")));
+        // A check that was already broken all over before the change (hundreds of errors): a new error of a kind it already
+        // reported many times is that same setup (measured: a root tsc that ignores per-package path aliases and test types,
+        // ~2,000 errors before, flagging a fix's new test file for the same "Cannot find name 'describe'").
+        const kind = (l: string) => { const m = /(TS\d+):?\s*(.*)/.exec(l); return m ? m[1] + " " + m[2].replace(/'[^']*'|"[^"]*"/g, "?") : ""; };
+        const kinds = new Map<string, number>();
+        if (was.size >= 100 && process.env.APEX_TC_KINDS !== "0") for (const l of was) { const k = kind(l); if (k) kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+        const knownKind = (l: string) => (kinds.get(kind(l)) ?? 0) >= 10;
+        const fresh = lines(after).filter((l) => !was.has(l.replace(/\(\d+,\d+\)|:\d+:\d+/g, "")) && !setupLine(l) && !knownKind(l) && !/^\s*(?:\S+:typecheck: )?(?:ERROR|Found \d+ error|ERR_PNPM|\s*ELIFECYCLE)/.test(l.replace(/\x1b\[[0-9;]*m/g, "")));
         const onlySetup = lines(after).length > 0 && lines(after).every((l) => setupLine(l) || /Found \d+ error|exited \(\d+\)|command finished with error|run failed/i.test(l));
         // It passed on the original code and fails now: a regression, whatever words the tool printed.
         const passedBefore = !!before && !before.timedOut && before.exitCode === 0;

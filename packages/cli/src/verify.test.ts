@@ -181,6 +181,19 @@ test("a change that breaks the type check is NOT READY even though the tests pas
   assert.ok(r.reasons.some((x) => x.kind === "regression" && /typecheck/.test(x.summary)), JSON.stringify(r.reasons));
 });
 
+test("a type check already broken all over before the change: new errors of a kind it reported many times are not a regression", async () => {
+  const d = repo();
+  const pkg = JSON.parse(fs.readFileSync(path.join(d, "package.json"), "utf8")); pkg.scripts.typecheck = "node check-types.mjs"; fs.writeFileSync(path.join(d, "package.json"), JSON.stringify(pkg));
+  fs.writeFileSync(path.join(d, "check-types.mjs"), 'import fs from "node:fs"; for (let i = 0; i < 150; i++) console.error(`old/t${i}.test.ts:1:1 - error TS2593: Cannot find name \'describe\'.`); if (fs.existsSync("src/types.d.ts")) console.error("src/types.d.ts:3:1 - error TS2593: Cannot find name \'it\'."); if (fs.readFileSync("src/slug.js", "utf8").includes("BAD")) console.error("src/slug.js:1:1 - error TS2322: Type \'string\' is not assignable to type \'number\'."); process.exit(1);\n');
+  execFileSync("git", ["-C", d, "add", "-A"]); execFileSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "typecheck"]);
+  write(d, "src/types.d.ts", "it('x', () => {});\n");
+  let r = await verify({ dir: d, task: TASK, checker: null });
+  assert.ok(!r.reasons.some((x) => x.kind === "regression"), JSON.stringify(r.reasons));
+  write(d, "src/slug.js", "// BAD\nexport function slugify(s) { return String(s).toLowerCase().trim(); }\n");
+  r = await verify({ dir: d, task: TASK, checker: null });
+  assert.ok(r.reasons.some((x) => x.kind === "regression" && /typecheck/.test(x.summary)), JSON.stringify(r.reasons));
+});
+
 test("without a checker a clean change is UNKNOWN, never a silent pass", async () => {
   const d = repo();
   write(d, "src/slug.js", "export function slugify(s) { return String(s).toLowerCase().trim(); }\n");
