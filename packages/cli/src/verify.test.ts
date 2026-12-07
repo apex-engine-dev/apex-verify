@@ -1043,3 +1043,10 @@ test("files git ignores that the project generates are in the original code too,
     assert.ok(c.changes.every((x) => x.path !== "src/_build_info.py"), "the generated file is not part of the change");
   } finally { await c.cleanup(); }
 });
+
+test("a local service the tests start that cannot be reached is setup, not behaviour", async () => {
+  const { serviceUnreachable } = await import("./verify.js");
+  assert.ok(serviceUnreachable("RuntimeError: Timed out while attempting to connect to ephemeral Prefect API server."));
+  assert.ok(serviceUnreachable("Error: connect ECONNREFUSED 127.0.0.1:5432"));
+  assert.ok(!serviceUnreachable("AssertionError: expected 'Completed' got 'Pending'"));
+});

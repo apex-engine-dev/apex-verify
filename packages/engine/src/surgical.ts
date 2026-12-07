@@ -480,7 +480,8 @@ const tempHomes: string[] = [];
 export function homeWriteDenied(output: string, home: string | undefined): boolean {
   if (!home) return false;
   const h = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:PermissionError|Errno 1\\]|Errno 13\\]|EACCES|EPERM|Operation not permitted|Permission denied)[^\\n]*['"]?${h}/`).test(output);
+  // A library's own wording counts too: Prefect prints "Failed to create the Prefect home directory at ~/.prefect".
+  return new RegExp(`(?:PermissionError|Errno 1\\]|Errno 13\\]|EACCES|EPERM|Operation not permitted|Permission denied|(?:Failed|Unable|Could not|Cannot|can't) (?:to )?(?:create|make|write)\\b)[^\\n]*['"]?${h}/`).test(output);
 }
 /** The run environment with HOME moved to `home`; the tool folders that default to the real home stay where they are. */
 export function tempHomeEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {

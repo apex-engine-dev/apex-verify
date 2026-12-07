@@ -84,6 +84,8 @@ test("a write refused under the home folder moves sandboxed runs to a temporary 
   const { homeWriteDenied, tempHomeEnv } = await import("./surgical.js");
   assert.ok(homeWriteDenied("PermissionError: [Errno 13] Permission denied: '/Users/u/Library/Application Support/crewai'", "/Users/u"));
   assert.ok(homeWriteDenied("Error: EACCES: permission denied, mkdir '/home/u/.config/app'", "/home/u"));
+  assert.ok(homeWriteDenied("Failed to initialize plugins: Failed to create the Prefect home directory at /Users/u/.prefect", "/Users/u"));
+  assert.ok(!homeWriteDenied("Failed to create the cache at /tmp/x/.cache", "/Users/u"));
   assert.ok(!homeWriteDenied("PermissionError: [Errno 13] Permission denied: '/tmp/x'", "/Users/u"));
   assert.ok(!homeWriteDenied("AssertionError: expected 1", "/Users/u"));
   const env = tempHomeEnv({ HOME: "/Users/u", PATH: "/bin", GOPATH: "/opt/go" }, "/tmp/h");

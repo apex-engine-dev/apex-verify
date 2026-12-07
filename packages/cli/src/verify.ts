@@ -17,6 +17,11 @@ export function taskRemovesTests(task: string): boolean {
 }
 
 /** The lines of a check run that say it could not set up (a module or file not found, outside a Go module, nothing collected): safe to tell a checker that must not see the change. */
+/** A local service the project starts for its tests could not be reached (Prefect's ephemeral API server timing out in
+ *  the sandbox): the environment, not the change, unless the task is about connecting. */
+export function serviceUnreachable(msg: string): boolean {
+  return /Timed out while attempting to connect|ECONNREFUSED|Connection refused|could not connect to (?:the )?(?:server|database|API)/i.test(msg);
+}
 export function setupErrors(out: string): string {
   const re = /Cannot find module|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|No module named|ImportError|ENOENT|no such file|go\.mod file not found|cannot find package|is not defined|Cannot use import statement|require is not defined|^1\.\.0$|no tests ran|collected 0 items|Unexpected network attempts|SocketBlockedError|A test tried to use socket/i;
   return [...new Set(out.split("\n").filter((l) => re.test(l)).map((l) => l.trim().replace(/\/(?:private\/)?(?:var|tmp)\/[^\s'"]+\/(?:p|n|o)\//g, "")))].slice(0, 8).join("\n").slice(0, 1200);
@@ -1153,7 +1158,7 @@ ${reg.evidence ?? ""}`, 1500), hint: "If that is right, update the test to the n
             // Every failure is the check's own setup going wrong in one of these ways, mixed (wrong arguments, a registry entry
             // the check added twice): none reached the behaviour, so they never block (measured: OpenJarvis, DSPy checks
             // failing on a missing config argument and on "LearningRegistry already has an entry", a correct fix blocked).
-            if (blame !== "test" && variant === 0 && nowMsgs.length > 0 && nowMsgs.length >= T.failed && nowMsgs.every((m) => callShapeError(m) || duplicateEntryError(m) || (sandboxDenied(m) && !/permission|read-only|EACCES|EPERM/i.test(o.task)) || (networkDenied(m) && !/offline|socket|(?:block|guard|disabl)\w* (?:the )?network|network (?:access|guard)/i.test(o.task)))) {
+            if (blame !== "test" && variant === 0 && nowMsgs.length > 0 && nowMsgs.length >= T.failed && nowMsgs.every((m) => callShapeError(m) || duplicateEntryError(m) || (sandboxDenied(m) && !/permission|read-only|EACCES|EPERM/i.test(o.task)) || (networkDenied(m) && !/offline|socket|(?:block|guard|disabl)\w* (?:the )?network|network (?:access|guard)/i.test(o.task)) || (serviceUnreachable(m) && !/connect|timeout|timed out|refused|retry|unreachable/i.test(o.task)))) {
               push({ kind: "checks_suspect", summary: "every failing check written from the task fails in its own setup (wrong arguments to the project's code, or registering a name twice), before reaching the behaviour", evidence: trim(T.failures, 1800), hint: "The checks could not be set up, so their failures say nothing about the change; review it by hand." });
               return code;
             }
