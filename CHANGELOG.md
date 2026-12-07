@@ -3,7 +3,7 @@
 Versions, what to pin, and how changes are released: [docs/RELEASES.md](docs/RELEASES.md).
 
 ## 0.3.14 (2026-12-06)
-Found by mastering two more repositories one at a time: mongoose (JavaScript) and crewAI (a Python monorepo). Each case runs a real merged fix and a broken copy of it (part of the fix taken out) through Apex verify. **mongoose:** 12 of 16 cases fully right, no broken copy passed; before these fixes 7 broken copies were UNKNOWN. **crewAI:** CREWAI_LINE Tests-only verdicts on all 200 benchmark changes are unchanged.
+Found by mastering two more repositories one at a time: mongoose (JavaScript) and crewAI (a Python monorepo). Each case runs a real merged fix and a broken copy of it (part of the fix taken out) through Apex verify. **mongoose:** 12 of 16 cases fully right, no broken copy passed; before these fixes 7 broken copies were UNKNOWN. **crewAI:** every run was UNKNOWN before these fixes; on the build one fix before this release, 10 of 11 correct fixes were READY and no broken copy passed. Tests-only verdicts on all 200 benchmark changes are unchanged.
 - **A project's `.venv` is found even when nobody activated it**, and a Python project without pytest is told that pytest is missing instead of "no language Apex verify can write checks for".
 - **A change that stops the project's tests from loading is a regression.** Tests passed before, none pass after, and the run stops on a new load error (a syntax error, a missing module): NOT READY, not "the one failure already there".
 - **Projects that write under the home folder as they load now run**, again with a temporary home folder, still inside the sandbox, removed afterwards.
