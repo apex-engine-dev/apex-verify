@@ -1058,3 +1058,11 @@ test("the check file uses the extension the project's own tests use, so a runner
   assert.equal(checkFilePath(["src/a.test.ts", "src/b.test.ts", "src/c.test.ts"], false, true), "src/apex-task-check.test.ts");
   assert.equal(checkFilePath(["test/a.test.js"], false, true), "test/apex-task-check.test.ts");
 });
+
+test("a document under a specs/ or tests/ folder is not a test file", async () => {
+  const { isTestFile } = await import("./cheats.js");
+  assert.equal(isTestFile("docs/src/content/docs/specs/safe-outputs-specification.md"), false);
+  assert.equal(isTestFile("tests/README.md"), false);
+  assert.equal(isTestFile("specs/parser.spec.ts"), true);
+  assert.equal(isTestFile("tests/test_x.py"), true);
+});
