@@ -315,3 +315,8 @@ test("a long check run keeps its summary at the end, where each check's result i
   assert.deepEqual(parseTestOutcomes(kept).map((o) => o.name), ["test_apex_task_check.py::test_a"]);
   assert.ok(kept.startsWith("header"));
 });
+
+test("the checker is told to fake a network client in the form the code calls it", async () => {
+  const { acceptancePrompt } = await import("./proof-gate.js");
+  assert.match(acceptancePrompt("t", "c.test.js", false), /axios\(url\), is not replaced by faking its \.get method/);
+});
