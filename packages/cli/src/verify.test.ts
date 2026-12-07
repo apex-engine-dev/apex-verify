@@ -1066,3 +1066,16 @@ test("a document under a specs/ or tests/ folder is not a test file", async () =
   assert.equal(isTestFile("specs/parser.spec.ts"), true);
   assert.equal(isTestFile("tests/test_x.py"), true);
 });
+
+test("in a Python repository of several packages, related tests come only from the changed package", async () => {
+  const { relatedTestFiles } = await import("./verify.js");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "apex-pymulti-"));
+  const put = (f: string, c: string) => { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), c); };
+  put("pyproject.toml", "[project]\nname='core'\n");
+  put("src/core/services.py", "def drain_all(): pass\n");
+  put("tests/test_services.py", "from core.services import drain_all\n");
+  put("integrations/aws/pyproject.toml", "[project]\nname='aws'\n");
+  put("integrations/aws/tests/test_aws.py", "from core.services import drain_all\n");
+  const files = await relatedTestFiles(d, [{ path: "src/core/services.py" }], 25, true);
+  assert.deepEqual(files, ["tests/test_services.py"]);
+});

@@ -347,6 +347,20 @@ export async function relatedTestFiles(dir: string, changes: Array<{ path: strin
     }
   };
   await walk(dir, "", 0);
+  // In a Python repository of several packages (each with its own pyproject.toml or setup.py), only the test files of
+  // the packages the change is in: another package's tests need that package installed, and one that cannot import
+  // fails the whole run (measured: Prefect, a fix in src/prefect picked tests from src/integrations/prefect-aws/...,
+  // and the run read "0 passed, 1 failed" before and after).
+  if (py && process.env.APEX_SAME_PACKAGE !== "0") {
+    const pkgOf = (rel: string): string => {
+      let d = path.posix.dirname(rel);
+      while (d !== "." && d !== "") { if (existsSync(path.join(dir, d, "pyproject.toml")) || existsSync(path.join(dir, d, "setup.py"))) return d; d = path.posix.dirname(d); }
+      return "";
+    };
+    const mine = new Set(changes.filter((x) => !isTestFile(x.path)).map((x) => pkgOf(x.path.replace(/\\/g, "/"))));
+    const kept = out.filter((r) => mine.has(pkgOf(r)));
+    if (mine.size && kept.length) out.splice(0, out.length, ...kept);
+  }
   // Closest first, so a smaller set keeps the most relevant files: a test file named after a changed module, then one in
   // a tests/ tree (not examples or docs), then the rest in the order found.
   const named = (r: string) => stems.some((s) => path.basename(r).toLowerCase().includes(s.toLowerCase()));
